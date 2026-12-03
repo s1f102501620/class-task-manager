@@ -1,7 +1,13 @@
 # 授業・課題管理アプリ
 
+![HTML](https://img.shields.io/badge/HTML-E34F26?logo=html5&logoColor=white) ![CSS](https://img.shields.io/badge/CSS-1572B6?logo=css3&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
+
+**デモ：https://s1f102501620.github.io/class-task-manager/** （ブラウザでそのまま使えます）
+
+<img src="docs/screenshot-pc.png" alt="PCでの表示" width="640"> <img src="docs/screenshot-sp.png" alt="スマホでの表示" width="200">
+
 大学の課題を「時限 × 曜日」の週間カレンダーで管理する Web アプリです。
-既存の時間割アプリに欲しい機能がなかったため、自分用に作りました。
+自分は時間の管理が苦手で、大学に入ってこのままでは遅刻や欠席、課題の出し忘れが増えてしまうと焦ったことがきっかけです。既存の時間割アプリには欲しい機能がなかったため、自分が毎日使いやすい形で作りました。
 
 ## 主な機能
 
@@ -15,7 +21,11 @@
 
 ## 使い方
 
-`index.html` をブラウザで開くだけで動きます。インストールは不要です。
+上のデモURLを開くか、`index.html` をブラウザで開くだけで動きます。インストールは不要です。
+
+1. 右下の **＋** から授業名・課題名・時限・締切日を入力して追加
+2. 課題カードの ✓ で完了、✎ で編集、✕ で削除
+3. 上部の ‹ › で週を移動、「今週」で今の週に戻る
 
 ## 使用技術
 
@@ -28,6 +38,7 @@
 index.html   画面の構造
 style.css    見た目（色・余白などは :root の変数で一元管理）
 script.js    データの保存・読み込み、カレンダーの描画、操作の処理
+docs/        README用のスクリーンショット
 ```
 
 ## 開発について
