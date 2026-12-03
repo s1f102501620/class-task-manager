@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>授業・課題管理</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ===== アプリ本体 ===== -->
+  <div class="app">
+
+    <!-- ヘッダー -->
+    <header class="app-header">
+      <h1 class="app-title">授業・課題管理</h1>
+
+      <nav class="week-nav" aria-label="週ナビゲーション">
+        <button id="prevWeekBtn" class="nav-arrow" type="button" aria-label="前の週へ">
+          <span aria-hidden="true">‹</span>
+        </button>
+        <div class="week-center">
+          <span id="weekRangeLabel" class="week-range"></span>
+          <button id="todayBtn" class="today-chip" type="button">今週</button>
+        </div>
+        <button id="nextWeekBtn" class="nav-arrow" type="button" aria-label="次の週へ">
+          <span aria-hidden="true">›</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- 絞り込みバー -->
+    <div class="filter-bar">
+      <div class="filter-tabs" role="group" aria-label="完了状態で絞り込み">
+        <button id="filterAllBtn"        class="filter-tab is-active" type="button">すべて</button>
+        <button id="filterIncompleteBtn" class="filter-tab"           type="button">未完了のみ</button>
+      </div>
+      <label class="sr-only" for="subjectFilterSelect">授業名で絞り込み</label>
+      <select id="subjectFilterSelect" class="subject-filter">
+        <option value="">すべての授業</option>
+      </select>
+    </div>
+
+    <!-- 凡例 -->
+    <div class="legend" aria-hidden="true">
+      <span class="legend-item"><span class="legend-dot legend-dot--overdue"></span>期限切れ</span>
+      <span class="legend-item"><span class="legend-dot legend-dot--soon"></span>今日・明日</span>
+      <span class="legend-item"><span class="legend-dot legend-dot--normal"></span>通常</span>
+    </div>
+
+    <!-- 空状態メッセージ -->
+    <p id="emptyHint" class="empty-hint" hidden>
+      この週に課題はありません。右下の <strong>＋</strong> から追加してください。
+    </p>
+
+    <!-- カレンダー本体 -->
+    <div class="calendar-wrap">
+      <!-- 曜日ヘッダー（JS が .day-header を生成してここに入れる） -->
+      <div id="calendarHeader" class="calendar-header"></div>
+
+      <!-- グリッド本体 -->
+      <div id="calendarGrid" class="calendar-grid"></div>
+    </div>
+
+  </div><!-- /.app -->
+
+  <!-- FAB -->
+  <button id="fabAddBtn" class="fab" type="button" aria-label="課題を追加する">
+    <span aria-hidden="true">＋</span>
+  </button>
+
+  <!-- 追加 / 編集モーダル -->
+  <div id="modalOverlay" class="modal-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h2 id="modalTitle">課題を追加</h2>
+        <button id="modalCloseBtn" class="modal-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <div class="form-area">
+        <label class="field-label" for="subjectInput">授業名</label>
+        <input type="text" id="subjectInput" placeholder="例：マーケティング論" autocomplete="off" />
+
+        <label class="field-label" for="taskInput">課題名</label>
+        <input type="text" id="taskInput" placeholder="例：レポート提出" autocomplete="off" />
+
+        <label class="field-label" for="periodInput">時限</label>
+        <select id="periodInput" class="period-select">
+          <option value="">-- 時限を選択 --</option>
+          <option value="1">1限（09:00〜10:40）</option>
+          <option value="2">2限（10:50〜12:30）</option>
+          <option value="3">3限（13:20〜15:00）</option>
+          <option value="4">4限（15:10〜16:50）</option>
+          <option value="5">5限（17:00〜18:40）</option>
+          <option value="6">6限（18:50〜20:30）</option>
+        </select>
+
+        <label class="field-label" for="deadlineInput">締切日</label>
+        <input type="date" id="deadlineInput" />
+
+        <button id="submitButton" type="button">課題を追加</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast コンテナ -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>

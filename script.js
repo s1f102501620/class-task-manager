@@ -1,0 +1,703 @@
+/**
+ * 授業・課題管理アプリ v3
+ * 週間カレンダー（時限 × 曜日）グリッド形式で課題を管理する。
+ * データは localStorage に永続化する。
+ */
+
+/**
+ * 課題1件を表すデータ構造。
+ * @typedef {Object} Task
+ * @property {number}       id        - 一意識別子（Date.now() で生成）
+ * @property {string}       subject   - 授業名
+ * @property {string}       task      - 課題名
+ * @property {string}       deadline  - 締切日（YYYY-MM-DD 形式）
+ * @property {number|null}  period    - 時限（1〜6、または null = 時限未設定）
+ * @property {boolean}      completed - 完了フラグ
+ */
+
+/* =====================================================
+   定数・設定
+===================================================== */
+
+/** 週の表示に使う曜日ラベル（月〜金） */
+const DAY_LABELS = ["月", "火", "水", "木", "金"];
+
+/** 時限定義（表示ラベル用）*/
+const PERIODS = [
+  { num: 1, time: "09:00\n10:40" },
+  { num: 2, time: "10:50\n12:30" },
+  { num: 3, time: "13:20\n15:00" },
+  { num: 4, time: "15:10\n16:50" },
+  { num: 5, time: "17:00\n18:40" },
+  { num: 6, time: "18:50\n20:30" },
+];
+
+/** 「時限なし」課題を配置する仮想時限番号 */
+const PERIOD_UNSET = 0;
+
+/** 授業名のハッシュ値に応じて割り当てる背景色パレット */
+const SUBJECT_COLORS = [
+  "#BFDBFE", "#FED7AA", "#FBCFE8", "#A5F3FC",
+  "#D9F99D", "#E9D5FF", "#FDE68A", "#C7D2FE",
+];
+
+/** localStorage のキー */
+const STORAGE_KEY = "tasks_v3";
+
+/** Toast の表示時間（ms） */
+const TOAST_DURATION_MS = 2000;
+
+/* =====================================================
+   状態変数
+===================================================== */
+
+/** @type {Task[]} */
+let tasks = [];
+
+/** 現在表示している週の月曜日 */
+let currentWeekStart = getMonday(new Date());
+
+/** 編集中の課題 id（新規追加時は null） */
+let editingTaskId = null;
+
+/** 完了絞り込み状態 */
+let filterStatus = "all";
+
+/** 授業名絞り込み（空文字 = 絞り込みなし） */
+let filterSubject = "";
+
+/* =====================================================
+   DOM 参照
+===================================================== */
+
+const subjectInputEl       = document.getElementById("subjectInput");
+const taskInputEl          = document.getElementById("taskInput");
+const periodInputEl        = document.getElementById("periodInput");
+const deadlineInputEl      = document.getElementById("deadlineInput");
+const submitButtonEl       = document.getElementById("submitButton");
+const modalTitleEl         = document.getElementById("modalTitle");
+
+const calendarHeaderEl     = document.getElementById("calendarHeader");
+const calendarGridEl       = document.getElementById("calendarGrid");
+const emptyHintEl          = document.getElementById("emptyHint");
+const weekRangeLabelEl     = document.getElementById("weekRangeLabel");
+const prevWeekBtnEl        = document.getElementById("prevWeekBtn");
+const nextWeekBtnEl        = document.getElementById("nextWeekBtn");
+const todayBtnEl           = document.getElementById("todayBtn");
+
+const fabAddBtnEl          = document.getElementById("fabAddBtn");
+const modalOverlayEl       = document.getElementById("modalOverlay");
+const modalCloseBtnEl      = document.getElementById("modalCloseBtn");
+
+const filterAllBtnEl       = document.getElementById("filterAllBtn");
+const filterIncompleteBtnEl= document.getElementById("filterIncompleteBtn");
+const subjectFilterSelectEl= document.getElementById("subjectFilterSelect");
+
+const toastContainerEl     = document.getElementById("toastContainer");
+
+/* =====================================================
+   ユーティリティ（日付）
+===================================================== */
+
+/**
+ * 数値を2桁0埋め文字列にする。
+ * @param {number} n
+ * @returns {string}
+ */
+function pad(n) {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * Date → "YYYY-MM-DD"（ローカル日付、タイムゾーンずれ防止）
+ * @param {Date} date
+ * @returns {string}
+ */
+function toDateStr(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * "YYYY-MM-DD" → ローカル日付 Date
+ * @param {string} s
+ * @returns {Date}
+ */
+function parseDateStr(s) {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/**
+ * 指定日を含む週の月曜日（00:00:00 正規化）を返す。
+ * @param {Date} date
+ * @returns {Date}
+ */
+function getMonday(date) {
+  const d = new Date(date);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+/**
+ * 日付に N 日加算した新しい Date を返す。
+ * @param {Date} date
+ * @param {number} n
+ * @returns {Date}
+ */
+function addDays(date, n) {
+  const d = new Date(date);
+  d.setDate(d.getDate() + n);
+  return d;
+}
+
+/**
+ * 2つの Date が同じ日かどうか判定する。
+ * @param {Date} a
+ * @param {Date} b
+ * @returns {boolean}
+ */
+function isSameDate(a, b) {
+  return toDateStr(a) === toDateStr(b);
+}
+
+/**
+ * 今日の 00:00:00 を返す。
+ * @returns {Date}
+ */
+function getToday() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+/* =====================================================
+   ユーティリティ（色・表示）
+===================================================== */
+
+/**
+ * 授業名から決定的にパレット色を返す（同名 → 常に同色）。
+ * @param {string} name
+ * @returns {string}
+ */
+function colorForSubject(name) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash + name.charCodeAt(i) * (i + 1)) % SUBJECT_COLORS.length;
+  }
+  return SUBJECT_COLORS[hash];
+}
+
+/**
+ * 週ラベル文字列を組み立てる（例: "6/15(月) 〜 6/19(金)"）。
+ * @param {Date} start - 月曜
+ * @param {Date} end   - 金曜
+ * @returns {string}
+ */
+function formatWeekRangeLabel(start, end) {
+  const s = `${start.getMonth() + 1}/${start.getDate()}`;
+  const e = `${end.getMonth() + 1}/${end.getDate()}`;
+  return `${s}(月) 〜 ${e}(金)`;
+}
+
+/**
+ * 課題の締切緊急度を判定する。完了済みは常に 'normal'。
+ * @param {Task} task
+ * @returns {'overdue'|'soon'|'normal'}
+ */
+function getUrgency(task) {
+  if (task.completed) return "normal";
+  const today = getToday();
+  const dl = parseDateStr(task.deadline);
+  if (dl < today) return "overdue";
+  if (dl <= addDays(today, 1)) return "soon";
+  return "normal";
+}
+
+/* =====================================================
+   ストレージ
+===================================================== */
+
+/**
+ * tasks を localStorage に保存する。
+ * 失敗してもアプリは継続動作させる（Safari プライベートモード等への対策）。
+ * @returns {void}
+ */
+function saveTasks() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+  } catch (e) {
+    console.warn("保存エラー:", e);
+    showToast("保存に失敗しました", "error");
+  }
+}
+
+/**
+ * localStorage から tasks を読み込む。
+ * データ破損時は空配列にフォールバックする。
+ * @returns {void}
+ */
+function loadTasks() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    tasks = raw ? JSON.parse(raw) : [];
+    // 旧データ互換: period フィールドがなければ null を付与
+    tasks = tasks.map(t => ({ period: null, ...t }));
+  } catch (e) {
+    console.warn("読込エラー:", e);
+    tasks = [];
+  }
+}
+
+/* =====================================================
+   Toast 通知
+===================================================== */
+
+/**
+ * 画面下部に一時的な通知を表示する。
+ * @param {string} message
+ * @param {'success'|'error'} [type='success']
+ * @returns {void}
+ */
+function showToast(message, type = "success") {
+  const el = document.createElement("div");
+  el.classList.add("toast", `toast-${type}`);
+  el.textContent = message;
+  toastContainerEl.appendChild(el);
+  setTimeout(() => el.remove(), TOAST_DURATION_MS + 300);
+}
+
+/* =====================================================
+   絞り込み
+===================================================== */
+
+/**
+ * 現在の絞り込み条件を適用してリストを返す。
+ * @param {Task[]} list
+ * @returns {Task[]}
+ */
+function applyFilters(list) {
+  return list.filter(t => {
+    if (filterStatus === "incomplete" && t.completed) return false;
+    if (filterSubject && t.subject !== filterSubject) return false;
+    return true;
+  });
+}
+
+/**
+ * 授業名セレクトの選択肢を最新の tasks から再構築する。
+ * @returns {void}
+ */
+function refreshSubjectFilterOptions() {
+  const subjects = [...new Set(tasks.map(t => t.subject))].sort();
+  subjectFilterSelectEl.innerHTML = "";
+
+  const allOpt = document.createElement("option");
+  allOpt.value = "";
+  allOpt.textContent = "すべての授業";
+  subjectFilterSelectEl.appendChild(allOpt);
+
+  subjects.forEach(s => {
+    const opt = document.createElement("option");
+    opt.value = s;
+    opt.textContent = s;
+    subjectFilterSelectEl.appendChild(opt);
+  });
+
+  // 既選択授業が残っていれば保持する
+  if (filterSubject && subjects.includes(filterSubject)) {
+    subjectFilterSelectEl.value = filterSubject;
+  } else {
+    filterSubject = "";
+  }
+}
+
+/* =====================================================
+   描画 ── 曜日ヘッダー
+===================================================== */
+
+/**
+ * カレンダー上部の曜日ヘッダー行を生成する。
+ * 時限列の空白セル + 月〜金の各セル。
+ * @param {Date[]} weekDates - 月〜金の Date 配列
+ * @param {Date}   today
+ * @returns {void}
+ */
+function renderCalendarHeader(weekDates, today) {
+  calendarHeaderEl.innerHTML = "";
+
+  // 時限列の空白
+  const spacer = document.createElement("div");
+  spacer.classList.add("ch-period-spacer");
+  calendarHeaderEl.appendChild(spacer);
+
+  weekDates.forEach((date, i) => {
+    const cell = document.createElement("div");
+    cell.classList.add("ch-day");
+    if (isSameDate(date, today)) cell.classList.add("is-today");
+
+    const nameEl = document.createElement("span");
+    nameEl.classList.add("ch-day-name");
+    nameEl.textContent = DAY_LABELS[i];
+
+    const dateEl = document.createElement("span");
+    dateEl.classList.add("ch-day-date");
+    dateEl.textContent = date.getDate();
+
+    cell.appendChild(nameEl);
+    cell.appendChild(dateEl);
+    calendarHeaderEl.appendChild(cell);
+  });
+}
+
+/* =====================================================
+   描画 ── 時限 × 曜日グリッド
+===================================================== */
+
+/**
+ * 1件の課題カード DOM を組み立てる。
+ * @param {Task} taskItem
+ * @returns {HTMLElement}
+ */
+function buildTaskCard(taskItem) {
+  const card = document.createElement("div");
+  card.classList.add("task-card");
+
+  const urgency = getUrgency(taskItem);
+  if (urgency === "overdue") {
+    card.classList.add("urgency-overdue");
+  } else if (urgency === "soon") {
+    card.classList.add("urgency-soon");
+  } else if (!taskItem.completed) {
+    // 通常 → 授業名カラー
+    card.style.backgroundColor = colorForSubject(taskItem.subject);
+  }
+  if (taskItem.completed) card.classList.add("completed");
+
+  const subjectEl = document.createElement("p");
+  subjectEl.classList.add("task-card-subject");
+  subjectEl.textContent = taskItem.subject;
+
+  const taskEl = document.createElement("p");
+  taskEl.classList.add("task-card-task");
+  taskEl.textContent = taskItem.task;
+
+  const actions = document.createElement("div");
+  actions.classList.add("card-actions");
+
+  const completeBtn = document.createElement("button");
+  completeBtn.type = "button";
+  completeBtn.classList.add("icon-btn", "complete-btn");
+  completeBtn.textContent = taskItem.completed ? "↺" : "✓";
+  completeBtn.setAttribute("aria-label", taskItem.completed ? "未完了に戻す" : "完了にする");
+  completeBtn.addEventListener("click", () => handleToggleComplete(taskItem));
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.classList.add("icon-btn", "edit-btn");
+  editBtn.textContent = "✎";
+  editBtn.setAttribute("aria-label", "編集");
+  editBtn.addEventListener("click", () => openEditModal(taskItem));
+
+  const deleteBtn = document.createElement("button");
+  deleteBtn.type = "button";
+  deleteBtn.classList.add("icon-btn", "delete-btn");
+  deleteBtn.textContent = "✕";
+  deleteBtn.setAttribute("aria-label", "削除");
+  deleteBtn.addEventListener("click", () => handleDeleteTask(taskItem));
+
+  actions.appendChild(completeBtn);
+  actions.appendChild(editBtn);
+  actions.appendChild(deleteBtn);
+
+  card.appendChild(subjectEl);
+  card.appendChild(taskEl);
+  card.appendChild(actions);
+
+  return card;
+}
+
+/**
+ * カレンダーグリッド全体（時限行 × 曜日列）を生成する。
+ * グリッドは [時限ラベル] [月セル][火セル]...[金セル] の繰り返し。
+ * 「時限なし」の課題は最下行（PERIOD_UNSET）にまとめる。
+ *
+ * @param {Date[]} weekDates - 月〜金の Date 配列
+ * @param {Date}   today
+ * @param {Task[]} filteredTasks - 絞り込み済みの課題リスト
+ * @returns {void}
+ */
+function renderCalendarGrid(weekDates, today, filteredTasks) {
+  calendarGridEl.innerHTML = "";
+
+  // 表示する時限行の一覧（時限なし課題がある場合のみ PERIOD_UNSET 行を追加）
+  const hasUnset = filteredTasks.some(t => !t.period);
+  const periodRows = [
+    ...PERIODS,
+    ...(hasUnset ? [{ num: PERIOD_UNSET, time: "未設定" }] : []),
+  ];
+
+  periodRows.forEach(period => {
+    // ── 左端：時限ラベルセル ──
+    const labelCell = document.createElement("div");
+    labelCell.classList.add("period-label");
+
+    const numEl = document.createElement("span");
+    numEl.classList.add("period-num");
+    numEl.textContent = period.num === PERIOD_UNSET ? "—" : `${period.num}限`;
+
+    const timeEl = document.createElement("span");
+    timeEl.classList.add("period-time");
+    // 改行を \n → <br> で表現するため innerHTML を使う
+    timeEl.innerHTML = period.time.replace("\n", "<br>");
+
+    labelCell.appendChild(numEl);
+    if (period.num !== PERIOD_UNSET) labelCell.appendChild(timeEl);
+    calendarGridEl.appendChild(labelCell);
+
+    // ── 各曜日のセル（月〜金） ──
+    weekDates.forEach(date => {
+      const dateStr = toDateStr(date);
+      const isToday = isSameDate(date, today);
+
+      // この時限・この日の課題を取り出す
+      const cellTasks = filteredTasks
+        .filter(t => {
+          if (t.deadline !== dateStr) return false;
+          if (period.num === PERIOD_UNSET) return !t.period;
+          return Number(t.period) === period.num;
+        })
+        .sort((a, b) => a.completed - b.completed); // 未完了を上に
+
+      const cell = document.createElement("div");
+      cell.classList.add("day-cell");
+      if (isToday) cell.classList.add("is-today");
+      if (cellTasks.length === 0) cell.classList.add("is-empty");
+
+      cellTasks.forEach(t => cell.appendChild(buildTaskCard(t)));
+      calendarGridEl.appendChild(cell);
+    });
+  });
+}
+
+/* =====================================================
+   描画 ── エントリーポイント
+===================================================== */
+
+/**
+ * ヘッダー・グリッド・週ラベルをすべて再描画する。
+ * 状態変数（tasks / filterStatus / filterSubject / currentWeekStart）
+ * を参照するため、これらを変更した後に必ず呼び出す。
+ * @returns {void}
+ */
+function renderCalendar() {
+  const today     = getToday();
+  const weekDates = DAY_LABELS.map((_, i) => addDays(currentWeekStart, i));
+
+  // 週ラベル更新
+  weekRangeLabelEl.textContent = formatWeekRangeLabel(weekDates[0], weekDates[4]);
+
+  // 授業名セレクト更新
+  refreshSubjectFilterOptions();
+
+  // 絞り込み適用
+  const filtered = applyFilters(tasks);
+
+  // 空状態ヒント
+  // ── この週に該当課題があるかどうかを判定 ──
+  const weekDateStrs = new Set(weekDates.map(d => toDateStr(d)));
+  const hasTasksThisWeek = filtered.some(t => weekDateStrs.has(t.deadline));
+  emptyHintEl.hidden = hasTasksThisWeek || filtered.length === 0
+    ? filtered.length !== 0   // 課題自体あるが今週に課題なし → hint 表示
+    : true;
+  // 課題が0件のときも表示
+  if (filtered.length === 0) emptyHintEl.hidden = false;
+
+  // ヘッダー & グリッド描画
+  renderCalendarHeader(weekDates, today);
+  renderCalendarGrid(weekDates, today, filtered);
+}
+
+/* =====================================================
+   操作ハンドラー（完了切替・削除）
+===================================================== */
+
+/**
+ * 課題の完了フラグを反転し、保存・再描画・Toast を実行する。
+ * @param {Task} taskItem
+ * @returns {void}
+ */
+function handleToggleComplete(taskItem) {
+  taskItem.completed = !taskItem.completed;
+  saveTasks();
+  renderCalendar();
+  showToast(taskItem.completed ? "完了にしました ✓" : "未完了に戻しました", "success");
+}
+
+/**
+ * 課題を削除し、保存・再描画・Toast を実行する。
+ * @param {Task} taskItem
+ * @returns {void}
+ */
+function handleDeleteTask(taskItem) {
+  tasks = tasks.filter(t => t.id !== taskItem.id);
+  saveTasks();
+  renderCalendar();
+  showToast("課題を削除しました", "success");
+}
+
+/* =====================================================
+   モーダル操作
+===================================================== */
+
+/**
+ * モーダルを新規追加モードで開く。
+ * @returns {void}
+ */
+function openAddModal() {
+  editingTaskId = null;
+  modalTitleEl.textContent = "課題を追加";
+  submitButtonEl.textContent = "追加する";
+  subjectInputEl.value  = "";
+  taskInputEl.value     = "";
+  periodInputEl.value   = "";
+  deadlineInputEl.value = "";
+
+  modalOverlayEl.hidden = false;
+  subjectInputEl.focus();
+}
+
+/**
+ * モーダルを編集モードで開き、既存値をプリセットする。
+ * @param {Task} taskItem
+ * @returns {void}
+ */
+function openEditModal(taskItem) {
+  editingTaskId = taskItem.id;
+  modalTitleEl.textContent = "課題を編集";
+  submitButtonEl.textContent = "保存する";
+  subjectInputEl.value  = taskItem.subject;
+  taskInputEl.value     = taskItem.task;
+  periodInputEl.value   = taskItem.period != null ? String(taskItem.period) : "";
+  deadlineInputEl.value = taskItem.deadline;
+
+  modalOverlayEl.hidden = false;
+  subjectInputEl.focus();
+}
+
+/**
+ * モーダルを閉じて編集状態をリセットする。
+ * @returns {void}
+ */
+function closeModal() {
+  modalOverlayEl.hidden = true;
+  editingTaskId = null;
+}
+
+/**
+ * フォーム送信処理。
+ * editingTaskId が設定されていれば更新、なければ新規追加。
+ * @returns {void}
+ */
+function handleSubmitTaskForm() {
+  const subject  = subjectInputEl.value.trim();
+  const task     = taskInputEl.value.trim();
+  const periodRaw = periodInputEl.value;
+  const deadline = deadlineInputEl.value;
+  const period   = periodRaw !== "" ? Number(periodRaw) : null;
+
+  if (!subject || !task || !deadline) {
+    showToast("授業名・課題名・締切日を入力してください", "error");
+    return;
+  }
+
+  if (editingTaskId !== null) {
+    // 既存課題の更新
+    const target = tasks.find(t => t.id === editingTaskId);
+    if (target) {
+      target.subject  = subject;
+      target.task     = task;
+      target.period   = period;
+      target.deadline = deadline;
+    }
+    showToast("課題を更新しました", "success");
+  } else {
+    // 新規追加
+    /** @type {Task} */
+    const newTask = {
+      id: Date.now(),
+      subject,
+      task,
+      period,
+      deadline,
+      completed: false,
+    };
+    tasks.push(newTask);
+    showToast("課題を追加しました ✓", "success");
+  }
+
+  saveTasks();
+
+  // 追加・編集した課題の週へ自動移動
+  currentWeekStart = getMonday(parseDateStr(deadline));
+  renderCalendar();
+  closeModal();
+}
+
+/* =====================================================
+   イベントリスナー
+===================================================== */
+
+// 週ナビゲーション
+prevWeekBtnEl.addEventListener("click", () => {
+  currentWeekStart = addDays(currentWeekStart, -7);
+  renderCalendar();
+});
+nextWeekBtnEl.addEventListener("click", () => {
+  currentWeekStart = addDays(currentWeekStart, 7);
+  renderCalendar();
+});
+todayBtnEl.addEventListener("click", () => {
+  currentWeekStart = getMonday(new Date());
+  renderCalendar();
+});
+
+// FAB / モーダル
+fabAddBtnEl.addEventListener("click", openAddModal);
+modalCloseBtnEl.addEventListener("click", closeModal);
+modalOverlayEl.addEventListener("click", e => {
+  if (e.target === modalOverlayEl) closeModal();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !modalOverlayEl.hidden) closeModal();
+});
+
+// フォーム送信
+submitButtonEl.addEventListener("click", handleSubmitTaskForm);
+
+// 絞り込み
+filterAllBtnEl.addEventListener("click", () => {
+  filterStatus = "all";
+  filterAllBtnEl.classList.add("is-active");
+  filterIncompleteBtnEl.classList.remove("is-active");
+  renderCalendar();
+});
+filterIncompleteBtnEl.addEventListener("click", () => {
+  filterStatus = "incomplete";
+  filterIncompleteBtnEl.classList.add("is-active");
+  filterAllBtnEl.classList.remove("is-active");
+  renderCalendar();
+});
+subjectFilterSelectEl.addEventListener("change", e => {
+  filterSubject = e.target.value;
+  renderCalendar();
+});
+
+/* =====================================================
+   初期化
+===================================================== */
+
+loadTasks();
+renderCalendar();
