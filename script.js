@@ -89,6 +89,15 @@ const SWIPE_MIN_DISTANCE_PX = 60;
 const SWIPE_DIRECTION_RATIO = 1.5;
 
 /** スマホ幅かどうかを監視する MediaQueryList */
+/** 授業メモの保存キー。値は `{ [授業名]: string }` の JSON（課題データとは別キー） */
+const MEMO_STORAGE_KEY = "memos_v1";
+
+/** メモ入力が止まってから保存するまでの待ち時間（ミリ秒） */
+const MEMO_SAVE_DELAY_MS = 500;
+
+/** 「保存しました」表示を消すまでの時間（ミリ秒） */
+const MEMO_STATUS_CLEAR_MS = 1500;
+
 const narrowScreenQuery = window.matchMedia(`(max-width: ${NARROW_SCREEN_MAX_WIDTH_PX}px)`);
 
 /* =====================================================
@@ -115,6 +124,18 @@ let filterSubject = "";
  * PC 幅では常に週表示になる（getEffectiveViewMode を参照）。
  * @type {string}
  */
+/**
+ * 授業ごとのメモ。キーは授業名。
+ * @type {Object<string, string>}
+ */
+let memos = {};
+
+/** メモ保存のデバウンス用タイマー ID */
+let memoSaveTimerId = null;
+
+/** 「保存しました」表示を消すタイマー ID */
+let memoStatusTimerId = null;
+
 let preferredViewMode = VIEW_MODE.DAY;
 
 /** 日表示で選択中の曜日インデックス（0 = 月 〜 4 = 金） */
@@ -155,6 +176,10 @@ const viewWeekBtnEl        = document.getElementById("viewWeekBtn");
 const viewListBtnEl        = document.getElementById("viewListBtn");
 const taskListEl           = document.getElementById("taskList");
 const weekNavEl            = document.getElementById("weekNav");
+const memoPanelEl          = document.getElementById("memoPanel");
+const memoPanelTitleEl     = document.getElementById("memoPanelTitle");
+const memoTextareaEl       = document.getElementById("memoTextarea");
+const memoSaveStatusEl     = document.getElementById("memoSaveStatus");
 
 /* =====================================================
    ユーティリティ（日付）
@@ -405,6 +430,117 @@ function loadTasks() {
     console.warn("読込エラー:", e);
     tasks = [];
   }
+}
+
+/* =====================================================
+   授業メモ（localStorage: memos_v1）
+===================================================== */
+
+/**
+ * localStorage から授業メモを読み込む。壊れていたら空にする。
+ * @returns {void}
+ */
+function loadMemos() {
+  try {
+    const raw = localStorage.getItem(MEMO_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    memos = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) {
+    console.warn("メモ読込エラー:", e);
+    memos = {};
+  }
+}
+
+/**
+ * 授業メモを localStorage に保存する。
+ * @returns {boolean} 保存に成功したら true
+ */
+function saveMemos() {
+  try {
+    localStorage.setItem(MEMO_STORAGE_KEY, JSON.stringify(memos));
+    return true;
+  } catch (e) {
+    console.warn("メモ保存エラー:", e);
+    showToast("メモの保存に失敗しました", "error");
+    return false;
+  }
+}
+
+/**
+ * 指定した授業のメモを更新して保存する。空文字ならキーごと消す。
+ * @param {string} subject - 授業名
+ * @param {string} text    - メモ本文
+ * @returns {boolean} 保存に成功したら true
+ */
+function setMemo(subject, text) {
+  if (!subject) return false;
+  if (text.trim() === "") {
+    delete memos[subject];
+  } else {
+    memos[subject] = text;
+  }
+  return saveMemos();
+}
+
+/**
+ * 保存待ちのメモがあればすぐ保存する（授業の切替・ページ離脱時用）。
+ * @returns {void}
+ */
+function flushPendingMemo() {
+  if (memoSaveTimerId === null) return;
+  clearTimeout(memoSaveTimerId);
+  memoSaveTimerId = null;
+  const subject = memoTextareaEl.dataset.subject;
+  if (subject) setMemo(subject, memoTextareaEl.value);
+}
+
+/**
+ * 保存状態の表示を更新する。
+ * @param {string} text - 表示する文言（空で消す）
+ * @returns {void}
+ */
+function setMemoStatus(text) {
+  clearTimeout(memoStatusTimerId);
+  memoSaveStatusEl.textContent = text;
+  if (text) {
+    memoStatusTimerId = setTimeout(() => { memoSaveStatusEl.textContent = ""; }, MEMO_STATUS_CLEAR_MS);
+  }
+}
+
+/**
+ * 授業名の絞り込みに合わせてメモパネルを表示／非表示にする。
+ * 授業が選ばれていればその授業のメモを入れる。
+ * @returns {void}
+ */
+function renderMemoPanel() {
+  if (!filterSubject) {
+    memoPanelEl.hidden = true;
+    memoTextareaEl.dataset.subject = "";
+    return;
+  }
+  memoPanelEl.hidden = false;
+  memoPanelTitleEl.textContent = `${filterSubject} のメモ`;
+  // 入力中（同じ授業）の再描画では中身を上書きしない
+  if (memoTextareaEl.dataset.subject !== filterSubject) {
+    memoTextareaEl.dataset.subject = filterSubject;
+    memoTextareaEl.value = memos[filterSubject] || "";
+    setMemoStatus("");
+  }
+}
+
+/**
+ * メモ入力時：少し待ってから保存する（デバウンス）。
+ * @returns {void}
+ */
+function handleMemoInput() {
+  const subject = memoTextareaEl.dataset.subject;
+  if (!subject) return;
+  clearTimeout(memoSaveTimerId);
+  memoSaveStatusEl.textContent = "入力中…";
+  memoSaveTimerId = setTimeout(() => {
+    memoSaveTimerId = null;
+    if (setMemo(subject, memoTextareaEl.value)) setMemoStatus("保存しました");
+  }, MEMO_SAVE_DELAY_MS);
 }
 
 /* =====================================================
@@ -778,6 +914,9 @@ function renderCalendar() {
   // 授業名セレクト更新
   refreshSubjectFilterOptions();
 
+  // 授業メモ（授業で絞り込んでいるときだけ）
+  renderMemoPanel();
+
   // 表示モード（スマホ幅のみ日表示あり）
   const viewMode = getEffectiveViewMode();
   syncViewModeUI(viewMode);
@@ -1010,14 +1149,21 @@ filterIncompleteBtnEl.addEventListener("click", () => {
   renderCalendar();
 });
 subjectFilterSelectEl.addEventListener("change", e => {
+  flushPendingMemo();
   filterSubject = e.target.value;
   renderCalendar();
 });
+
+// 授業メモ
+memoTextareaEl.addEventListener("input", handleMemoInput);
+memoTextareaEl.addEventListener("blur", flushPendingMemo);
+window.addEventListener("pagehide", flushPendingMemo);
 
 /* =====================================================
    初期化
 ===================================================== */
 
 loadTasks();
+loadMemos();
 loadViewMode();
 renderCalendar();

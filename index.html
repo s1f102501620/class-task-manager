@@ -41,6 +41,17 @@
       </select>
     </div>
 
+    <!-- 授業メモ（授業名で絞り込んだときだけ表示。入力すると自動保存） -->
+    <section id="memoPanel" class="memo-panel" hidden aria-labelledby="memoPanelTitle">
+      <div class="memo-panel-header">
+        <h2 id="memoPanelTitle" class="memo-panel-title">授業メモ</h2>
+        <span id="memoSaveStatus" class="memo-save-status" aria-live="polite"></span>
+      </div>
+      <label class="sr-only" for="memoTextarea">授業メモ</label>
+      <textarea id="memoTextarea" class="memo-textarea" rows="3"
+        placeholder="教室・評価方法・持ち物など、この授業のメモ（自動保存）"></textarea>
+    </section>
+
     <!-- 表示切替（「日」はスマホ幅のときだけ CSS で表示される） -->
     <div class="view-toggle" role="group" aria-label="表示切替">
       <button id="viewDayBtn"  class="view-toggle-btn view-toggle-btn--day" type="button" aria-pressed="true">日表示</button>
