@@ -97,3 +97,16 @@
 1. 実機（iPhone Safari / Android Chrome）で日表示・一覧・スワイプ・モーダル・メモ入力を確認してもらう。
 2. README のスクリーンショット（`docs/screenshot-sp.png`）を日表示／一覧に差し替え、README の機能説明に「一覧」「授業メモ」を追記。
 3. 課題データとメモの JSON 書き出し・読み込み（機種変更用）。キーは `tasks_v3` と `memos_v1` をまとめた1ファイルに。
+
+## 2026-12-17 (木) 06:50頃 JST — README のスクリーンショット・機能説明の更新
+
+### 今回やったこと
+- `docs/screenshot-sp.png` を現在の **日表示**（曜日タブ・40px ボタン）の画面に差し替え。
+- `docs/screenshot-sp-list.png` を追加（**一覧＋授業メモ** の画面）。README に2枚並べて表示。
+- README の「主な機能」に授業メモ・スワイプ移動・一覧切替を追記、「使い方」に表示切替とメモの手順を追加、使用技術に localStorage のキー名を記載。
+- スクリーンショットはサンプルデータを localStorage に入れて Playwright（390px、deviceScaleFactor 2）で撮影。JS エラーなし。PC 用スクリーンショットは変更していない。
+
+### 次にやること（具体的に）
+1. 実機（iPhone Safari / Android Chrome）で日表示・一覧・スワイプ・モーダル・メモ入力を確認してもらう。
+2. 課題データとメモの JSON 書き出し・読み込み（機種変更用）。`tasks_v3` と `memos_v1` を `{ version: 1, tasks, memos }` の1ファイルにまとめ、読み込み時は形式チェック後に「置き換え」で反映。ボタンは絞り込みバーの下か、ヘッダー右の「…」メニューに置く。
+3. 必要なら PC 用スクリーンショット（`docs/screenshot-pc.png`）も一覧・メモの入った画面に更新。
