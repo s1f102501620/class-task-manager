@@ -83,6 +83,14 @@
     <!-- 課題一覧（締切順。一覧モードのときだけ表示） -->
     <div id="taskList" class="task-list" hidden></div>
 
+    <!-- データの書き出し・読み込み（機種変更・バックアップ用） -->
+    <footer class="data-tools" aria-label="データのバックアップ">
+      <span class="data-tools-label">データ</span>
+      <button id="exportBtn" class="data-tools-btn" type="button">書き出し</button>
+      <button id="importBtn" class="data-tools-btn" type="button">読み込み</button>
+      <input id="importFileInput" type="file" accept="application/json,.json" hidden />
+    </footer>
+
   </div><!-- /.app -->
 
   <!-- FAB -->

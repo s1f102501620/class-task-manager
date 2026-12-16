@@ -101,6 +101,18 @@ const MEMO_STATUS_CLEAR_MS = 1500;
 /** 授業名セレクトで、メモがある授業の後ろに付ける印 */
 const MEMO_OPTION_MARK = " 📝";
 
+/** 書き出しファイルの識別子（他アプリの JSON を誤って読み込まないため） */
+const BACKUP_FORMAT = "class-task-manager-backup";
+
+/** 書き出しファイルの形式バージョン（形式を変えたら上げる） */
+const BACKUP_VERSION = 1;
+
+/** 書き出しファイル名の接頭辞。実際は `<接頭辞>-YYYY-MM-DD.json` */
+const BACKUP_FILE_PREFIX = "class-task-manager";
+
+/** 締切日の形式（YYYY-MM-DD） */
+const DATE_STR_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
 const narrowScreenQuery = window.matchMedia(`(max-width: ${NARROW_SCREEN_MAX_WIDTH_PX}px)`);
 
 /* =====================================================
@@ -183,6 +195,9 @@ const memoPanelEl          = document.getElementById("memoPanel");
 const memoPanelTitleEl     = document.getElementById("memoPanelTitle");
 const memoTextareaEl       = document.getElementById("memoTextarea");
 const memoSaveStatusEl     = document.getElementById("memoSaveStatus");
+const exportBtnEl          = document.getElementById("exportBtn");
+const importBtnEl          = document.getElementById("importBtn");
+const importFileInputEl    = document.getElementById("importFileInput");
 
 /* =====================================================
    ユーティリティ（日付）
@@ -574,6 +589,127 @@ function handleMemoInput() {
       updateSubjectOptionMark(subject);
     }
   }, MEMO_SAVE_DELAY_MS);
+}
+
+/* =====================================================
+   データの書き出し・読み込み（tasks_v3 + memos_v1 を1ファイルに）
+===================================================== */
+
+/**
+ * @typedef {Object} BackupFile
+ * @property {string} format     - 常に BACKUP_FORMAT
+ * @property {number} version    - BACKUP_VERSION
+ * @property {string} exportedAt - 書き出し日時（ISO 文字列）
+ * @property {Task[]} tasks      - 課題
+ * @property {Object<string, string>} memos - 授業メモ
+ */
+
+/**
+ * 今のデータを書き出し用のオブジェクトにまとめる。
+ * @returns {BackupFile}
+ */
+function buildBackup() {
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    tasks,
+    memos,
+  };
+}
+
+/**
+ * 課題1件の形式が正しいか確認する。
+ * @param {*} t
+ * @returns {boolean}
+ */
+function isValidTask(t) {
+  return !!t && typeof t === "object"
+    && (typeof t.id === "number" || typeof t.id === "string")
+    && typeof t.subject === "string"
+    && typeof t.task === "string"
+    && typeof t.deadline === "string" && DATE_STR_PATTERN.test(t.deadline)
+    && (t.period === null || t.period === undefined
+        || (Number.isInteger(t.period) && t.period >= 1 && t.period <= PERIODS.length))
+    && typeof t.completed === "boolean";
+}
+
+/**
+ * 読み込んだ JSON を確認し、使える形に整えて返す。形式が違えば Error を投げる。
+ * @param {*} data - JSON.parse の結果
+ * @returns {{tasks: Task[], memos: Object<string, string>}}
+ * @throws {Error} message は画面にそのまま出せる文言
+ */
+function parseBackup(data) {
+  if (!data || data.format !== BACKUP_FORMAT) {
+    throw new Error("このアプリの書き出しファイルではありません");
+  }
+  if (typeof data.version !== "number" || data.version > BACKUP_VERSION) {
+    throw new Error("新しい版のアプリで書き出したファイルです。ページを再読み込みしてください");
+  }
+  if (!Array.isArray(data.tasks) || !data.tasks.every(isValidTask)) {
+    throw new Error("課題データの形式が正しくありません");
+  }
+  const rawMemos = data.memos ?? {};
+  if (typeof rawMemos !== "object" || Array.isArray(rawMemos)
+      || !Object.values(rawMemos).every(v => typeof v === "string")) {
+    throw new Error("メモデータの形式が正しくありません");
+  }
+  return {
+    tasks: data.tasks.map(t => ({ ...t, period: t.period ?? null })),
+    memos: { ...rawMemos },
+  };
+}
+
+/**
+ * 今のデータを JSON ファイルとしてダウンロードさせる。
+ * @returns {void}
+ */
+function handleExport() {
+  flushPendingMemo();
+  const json = JSON.stringify(buildBackup(), null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${BACKUP_FILE_PREFIX}-${toDateStr(new Date())}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`課題 ${tasks.length}件・メモを書き出しました`);
+}
+
+/**
+ * 選ばれたファイルを読み込み、確認のうえ今のデータと置き換える。
+ * @param {File} file
+ * @returns {Promise<void>}
+ */
+async function handleImportFile(file) {
+  let parsed;
+  try {
+    parsed = parseBackup(JSON.parse(await file.text()));
+  } catch (e) {
+    const message = e instanceof SyntaxError ? "JSON ファイルとして読めませんでした" : e.message;
+    showToast(`読み込めません：${message}`, "error");
+    return;
+  }
+
+  const memoCount = Object.keys(parsed.memos).length;
+  const ok = window.confirm(
+    `課題 ${parsed.tasks.length}件・メモ ${memoCount}件を読み込みます。\n` +
+    `今のデータ（課題 ${tasks.length}件）は置き換えられます。よろしいですか？`
+  );
+  if (!ok) return;
+
+  flushPendingMemo();
+  tasks = parsed.tasks;
+  memos = parsed.memos;
+  saveTasks();
+  saveMemos();
+  memoTextareaEl.dataset.subject = ""; // 同じ授業を表示中でもメモ欄を読み込んだ内容に更新する
+  renderCalendar();
+  showToast(`課題 ${tasks.length}件・メモ ${memoCount}件を読み込みました`);
 }
 
 /* =====================================================
@@ -1201,6 +1337,15 @@ subjectFilterSelectEl.addEventListener("change", e => {
 memoTextareaEl.addEventListener("input", handleMemoInput);
 memoTextareaEl.addEventListener("blur", flushPendingMemo);
 window.addEventListener("pagehide", flushPendingMemo);
+
+// データの書き出し・読み込み
+exportBtnEl.addEventListener("click", handleExport);
+importBtnEl.addEventListener("click", () => importFileInputEl.click());
+importFileInputEl.addEventListener("change", () => {
+  const file = importFileInputEl.files[0];
+  importFileInputEl.value = ""; // 同じファイルを続けて選べるように
+  if (file) handleImportFile(file);
+});
 
 /* =====================================================
    初期化
