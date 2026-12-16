@@ -66,6 +66,12 @@ const VIEW_MODE = Object.freeze({
  */
 const NARROW_SCREEN_MAX_WIDTH_PX = 480;
 
+/** 日表示で「スワイプした」とみなす横方向の最小移動量（px） */
+const SWIPE_MIN_DISTANCE_PX = 60;
+
+/** 横移動が縦移動の何倍以上ならスワイプとみなすか（縦スクロールとの区別） */
+const SWIPE_DIRECTION_RATIO = 1.5;
+
 /** スマホ幅かどうかを監視する MediaQueryList */
 const narrowScreenQuery = window.matchMedia(`(max-width: ${NARROW_SCREEN_MAX_WIDTH_PX}px)`);
 
@@ -274,6 +280,27 @@ function syncViewModeUI(mode) {
   calendarWrapEl.classList.toggle("is-day-view", isDay);
   calendarHeaderEl.classList.toggle("is-day-view", isDay);
   calendarGridEl.classList.toggle("is-day-view", isDay);
+}
+
+/**
+ * 日表示の選択日を前後に動かす。週の端を越えたら前後の週へ移る
+ * （金曜の次 → 翌週の月曜、月曜の前 → 前週の金曜）。
+ * @param {number} step - +1 で次の日、-1 で前の日
+ * @returns {void}
+ */
+function moveSelectedDay(step) {
+  const lastIndex = DAY_LABELS.length - 1;
+  const next = selectedDayIndex + step;
+  if (next > lastIndex) {
+    currentWeekStart = addDays(currentWeekStart, 7);
+    selectedDayIndex = 0;
+  } else if (next < 0) {
+    currentWeekStart = addDays(currentWeekStart, -7);
+    selectedDayIndex = lastIndex;
+  } else {
+    selectedDayIndex = next;
+  }
+  renderCalendar();
 }
 
 /* =====================================================
@@ -819,6 +846,27 @@ viewWeekBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.WEEK));
 
 // 画面幅がスマホ⇔PC をまたいだら描画し直す（端末の回転・ウィンドウ幅変更）
 narrowScreenQuery.addEventListener("change", renderCalendar);
+
+// 日表示：グリッドを左右にスワイプして前後の曜日へ
+/** @type {{x: number, y: number}|null} スワイプ開始位置 */
+let swipeStart = null;
+calendarGridEl.addEventListener("touchstart", e => {
+  if (getEffectiveViewMode() !== VIEW_MODE.DAY || e.touches.length !== 1) {
+    swipeStart = null;
+    return;
+  }
+  swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+calendarGridEl.addEventListener("touchend", e => {
+  if (!swipeStart) return;
+  const dx = e.changedTouches[0].clientX - swipeStart.x;
+  const dy = e.changedTouches[0].clientY - swipeStart.y;
+  swipeStart = null;
+  if (Math.abs(dx) < SWIPE_MIN_DISTANCE_PX) return;
+  if (Math.abs(dx) < Math.abs(dy) * SWIPE_DIRECTION_RATIO) return;
+  // 左へスワイプ = 次の日、右へスワイプ = 前の日
+  moveSelectedDay(dx < 0 ? 1 : -1);
+}, { passive: true });
 
 // FAB / モーダル
 fabAddBtnEl.addEventListener("click", openAddModal);
