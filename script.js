@@ -796,11 +796,8 @@ function renderCalendar() {
   // ── この週に該当課題があるかどうかを判定 ──
   const weekDateStrs = new Set(weekDates.map(d => toDateStr(d)));
   const hasTasksThisWeek = filtered.some(t => weekDateStrs.has(t.deadline));
-  emptyHintEl.hidden = hasTasksThisWeek || filtered.length === 0
-    ? filtered.length !== 0   // 課題自体あるが今週に課題なし → hint 表示
-    : true;
-  // 課題が0件のときも表示
-  if (filtered.length === 0) emptyHintEl.hidden = false;
+  // この週に表示する課題が1件もなければヒントを出す（他の週に課題があっても出す）
+  emptyHintEl.hidden = hasTasksThisWeek;
 
   // ヘッダー & グリッド描画
   renderCalendarHeader(weekDates, today, viewMode, filtered);
