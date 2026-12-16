@@ -47,6 +47,28 @@ const STORAGE_KEY = "tasks_v3";
 /** Toast の表示時間（ms） */
 const TOAST_DURATION_MS = 2000;
 
+/** 表示モード（日表示 / 週表示）を保存する localStorage のキー */
+const VIEW_MODE_STORAGE_KEY = "view_mode_v1";
+
+/**
+ * 表示モードの種類。
+ * @readonly
+ * @enum {string}
+ */
+const VIEW_MODE = Object.freeze({
+  DAY: "day",
+  WEEK: "week",
+});
+
+/**
+ * この幅以下を「スマホ幅」とみなし、日表示を使えるようにする。
+ * style.css の @media (max-width: 480px) と値を揃えること。
+ */
+const NARROW_SCREEN_MAX_WIDTH_PX = 480;
+
+/** スマホ幅かどうかを監視する MediaQueryList */
+const narrowScreenQuery = window.matchMedia(`(max-width: ${NARROW_SCREEN_MAX_WIDTH_PX}px)`);
+
 /* =====================================================
    状態変数
 ===================================================== */
@@ -66,6 +88,16 @@ let filterStatus = "all";
 /** 授業名絞り込み（空文字 = 絞り込みなし） */
 let filterSubject = "";
 
+/**
+ * スマホ幅でユーザーが選んだ表示モード。
+ * PC 幅では常に週表示になる（getEffectiveViewMode を参照）。
+ * @type {string}
+ */
+let preferredViewMode = VIEW_MODE.DAY;
+
+/** 日表示で選択中の曜日インデックス（0 = 月 〜 4 = 金） */
+let selectedDayIndex = getDefaultDayIndex(currentWeekStart);
+
 /* =====================================================
    DOM 参照
 ===================================================== */
@@ -77,6 +109,7 @@ const deadlineInputEl      = document.getElementById("deadlineInput");
 const submitButtonEl       = document.getElementById("submitButton");
 const modalTitleEl         = document.getElementById("modalTitle");
 
+const calendarWrapEl       = document.getElementById("calendarWrap");
 const calendarHeaderEl     = document.getElementById("calendarHeader");
 const calendarGridEl       = document.getElementById("calendarGrid");
 const emptyHintEl          = document.getElementById("emptyHint");
@@ -94,6 +127,9 @@ const filterIncompleteBtnEl= document.getElementById("filterIncompleteBtn");
 const subjectFilterSelectEl= document.getElementById("subjectFilterSelect");
 
 const toastContainerEl     = document.getElementById("toastContainer");
+
+const viewDayBtnEl         = document.getElementById("viewDayBtn");
+const viewWeekBtnEl        = document.getElementById("viewWeekBtn");
 
 /* =====================================================
    ユーティリティ（日付）
@@ -171,6 +207,73 @@ function getToday() {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
   return d;
+}
+
+/**
+ * 指定週で日表示の初期選択にする曜日インデックスを返す。
+ * 今日がその週の平日なら今日、そうでなければ月曜（0）。
+ * @param {Date} weekStart - 週の月曜日
+ * @returns {number} 0〜4
+ */
+function getDefaultDayIndex(weekStart) {
+  const today = getToday();
+  const index = DAY_LABELS.findIndex((_, i) => isSameDate(addDays(weekStart, i), today));
+  return index >= 0 ? index : 0;
+}
+
+/* =====================================================
+   表示モード（日表示 / 週表示）
+===================================================== */
+
+/**
+ * 実際に使う表示モードを返す。
+ * スマホ幅ならユーザーの選択、PC 幅なら常に週表示。
+ * @returns {string} VIEW_MODE のいずれか
+ */
+function getEffectiveViewMode() {
+  return narrowScreenQuery.matches ? preferredViewMode : VIEW_MODE.WEEK;
+}
+
+/**
+ * 表示モードの設定を localStorage から読み込む。
+ * @returns {void}
+ */
+function loadViewMode() {
+  try {
+    const saved = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    if (saved === VIEW_MODE.DAY || saved === VIEW_MODE.WEEK) preferredViewMode = saved;
+  } catch (e) {
+    console.warn("表示モード読込エラー:", e);
+  }
+}
+
+/**
+ * 表示モードを変更して保存・再描画する。
+ * @param {string} mode - VIEW_MODE のいずれか
+ * @returns {void}
+ */
+function setViewMode(mode) {
+  preferredViewMode = mode;
+  try {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch (e) {
+    console.warn("表示モード保存エラー:", e);
+  }
+  renderCalendar();
+}
+
+/**
+ * 表示切替ボタンの押下状態と、カレンダーのモード用クラスを同期する。
+ * @param {string} mode - 実際に使う表示モード
+ * @returns {void}
+ */
+function syncViewModeUI(mode) {
+  const isDay = mode === VIEW_MODE.DAY;
+  viewDayBtnEl.setAttribute("aria-pressed", String(isDay));
+  viewWeekBtnEl.setAttribute("aria-pressed", String(!isDay));
+  calendarWrapEl.classList.toggle("is-day-view", isDay);
+  calendarHeaderEl.classList.toggle("is-day-view", isDay);
+  calendarGridEl.classList.toggle("is-day-view", isDay);
 }
 
 /* =====================================================
@@ -321,22 +424,39 @@ function refreshSubjectFilterOptions() {
 /**
  * カレンダー上部の曜日ヘッダー行を生成する。
  * 時限列の空白セル + 月〜金の各セル。
+ * 日表示では時限列の空白を置かず、各曜日セルを「曜日タブ」ボタンにする。
  * @param {Date[]} weekDates - 月〜金の Date 配列
  * @param {Date}   today
+ * @param {string} viewMode - VIEW_MODE のいずれか
+ * @param {Task[]} filteredTasks - 絞り込み済みの課題リスト（タブの件数バッジ用）
  * @returns {void}
  */
-function renderCalendarHeader(weekDates, today) {
+function renderCalendarHeader(weekDates, today, viewMode, filteredTasks) {
   calendarHeaderEl.innerHTML = "";
+  const isDayView = viewMode === VIEW_MODE.DAY;
 
-  // 時限列の空白
-  const spacer = document.createElement("div");
-  spacer.classList.add("ch-period-spacer");
-  calendarHeaderEl.appendChild(spacer);
+  if (!isDayView) {
+    // 時限列の空白
+    const spacer = document.createElement("div");
+    spacer.classList.add("ch-period-spacer");
+    calendarHeaderEl.appendChild(spacer);
+  }
 
   weekDates.forEach((date, i) => {
-    const cell = document.createElement("div");
+    const cell = document.createElement(isDayView ? "button" : "div");
     cell.classList.add("ch-day");
     if (isSameDate(date, today)) cell.classList.add("is-today");
+
+    if (isDayView) {
+      cell.type = "button";
+      const isSelected = i === selectedDayIndex;
+      cell.classList.toggle("is-selected", isSelected);
+      cell.setAttribute("aria-pressed", String(isSelected));
+      cell.addEventListener("click", () => {
+        selectedDayIndex = i;
+        renderCalendar();
+      });
+    }
 
     const nameEl = document.createElement("span");
     nameEl.classList.add("ch-day-name");
@@ -348,6 +468,23 @@ function renderCalendarHeader(weekDates, today) {
 
     cell.appendChild(nameEl);
     cell.appendChild(dateEl);
+
+    if (isDayView) {
+      // その日の未完了課題数をバッジで表示（0件なら出さない）
+      const dateStr = toDateStr(date);
+      const pendingCount = filteredTasks.filter(t => t.deadline === dateStr && !t.completed).length;
+      cell.setAttribute(
+        "aria-label",
+        `${DAY_LABELS[i]}曜 ${date.getDate()}日${pendingCount ? `（未完了 ${pendingCount}件）` : ""}`
+      );
+      if (pendingCount > 0) {
+        const badgeEl = document.createElement("span");
+        badgeEl.classList.add("ch-day-badge");
+        badgeEl.textContent = pendingCount;
+        cell.appendChild(badgeEl);
+      }
+    }
+
     calendarHeaderEl.appendChild(cell);
   });
 }
@@ -424,7 +561,9 @@ function buildTaskCard(taskItem) {
  * グリッドは [時限ラベル] [月セル][火セル]...[金セル] の繰り返し。
  * 「時限なし」の課題は最下行（PERIOD_UNSET）にまとめる。
  *
- * @param {Date[]} weekDates - 月〜金の Date 配列
+ * 日表示では選択中の曜日の列だけを描画する（時限ラベル + 1列）。
+ *
+ * @param {Date[]} weekDates - 月〜金の Date 配列（日表示なら選択日のみ）
  * @param {Date}   today
  * @param {Task[]} filteredTasks - 絞り込み済みの課題リスト
  * @returns {void}
@@ -502,6 +641,10 @@ function renderCalendar() {
   // 授業名セレクト更新
   refreshSubjectFilterOptions();
 
+  // 表示モード（スマホ幅のみ日表示あり）
+  const viewMode = getEffectiveViewMode();
+  syncViewModeUI(viewMode);
+
   // 絞り込み適用
   const filtered = applyFilters(tasks);
 
@@ -516,8 +659,9 @@ function renderCalendar() {
   if (filtered.length === 0) emptyHintEl.hidden = false;
 
   // ヘッダー & グリッド描画
-  renderCalendarHeader(weekDates, today);
-  renderCalendarGrid(weekDates, today, filtered);
+  renderCalendarHeader(weekDates, today, viewMode, filtered);
+  const gridDates = viewMode === VIEW_MODE.DAY ? [weekDates[selectedDayIndex]] : weekDates;
+  renderCalendarGrid(gridDates, today, filtered);
 }
 
 /* =====================================================
@@ -641,7 +785,11 @@ function handleSubmitTaskForm() {
   saveTasks();
 
   // 追加・編集した課題の週へ自動移動
-  currentWeekStart = getMonday(parseDateStr(deadline));
+  const deadlineDate = parseDateStr(deadline);
+  currentWeekStart = getMonday(deadlineDate);
+  // 日表示でもその課題が見えるよう、締切の曜日を選択する（土日なら金曜）
+  const weekdayIndex = (deadlineDate.getDay() + 6) % 7; // 月=0 … 日=6
+  selectedDayIndex = Math.min(weekdayIndex, DAY_LABELS.length - 1);
   renderCalendar();
   closeModal();
 }
@@ -661,8 +809,16 @@ nextWeekBtnEl.addEventListener("click", () => {
 });
 todayBtnEl.addEventListener("click", () => {
   currentWeekStart = getMonday(new Date());
+  selectedDayIndex = getDefaultDayIndex(currentWeekStart);
   renderCalendar();
 });
+
+// 表示切替（日表示 / 週表示）
+viewDayBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.DAY));
+viewWeekBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.WEEK));
+
+// 画面幅がスマホ⇔PC をまたいだら描画し直す（端末の回転・ウィンドウ幅変更）
+narrowScreenQuery.addEventListener("change", renderCalendar);
 
 // FAB / モーダル
 fabAddBtnEl.addEventListener("click", openAddModal);
@@ -700,4 +856,5 @@ subjectFilterSelectEl.addEventListener("change", e => {
 ===================================================== */
 
 loadTasks();
+loadViewMode();
 renderCalendar();

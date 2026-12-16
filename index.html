@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>授業・課題管理</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -41,6 +41,12 @@
       </select>
     </div>
 
+    <!-- 表示切替（スマホ幅のときだけ CSS で表示される） -->
+    <div class="view-toggle" role="group" aria-label="表示切替">
+      <button id="viewDayBtn"  class="view-toggle-btn" type="button" aria-pressed="true">日表示</button>
+      <button id="viewWeekBtn" class="view-toggle-btn" type="button" aria-pressed="false">週表示</button>
+    </div>
+
     <!-- 凡例 -->
     <div class="legend" aria-hidden="true">
       <span class="legend-item"><span class="legend-dot legend-dot--overdue"></span>期限切れ</span>
@@ -54,7 +60,7 @@
     </p>
 
     <!-- カレンダー本体 -->
-    <div class="calendar-wrap">
+    <div id="calendarWrap" class="calendar-wrap">
       <!-- 曜日ヘッダー（JS が .day-header を生成してここに入れる） -->
       <div id="calendarHeader" class="calendar-header"></div>
 
