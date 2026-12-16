@@ -98,6 +98,9 @@ const MEMO_SAVE_DELAY_MS = 500;
 /** 「保存しました」表示を消すまでの時間（ミリ秒） */
 const MEMO_STATUS_CLEAR_MS = 1500;
 
+/** 授業名セレクトで、メモがある授業の後ろに付ける印 */
+const MEMO_OPTION_MARK = " 📝";
+
 const narrowScreenQuery = window.matchMedia(`(max-width: ${NARROW_SCREEN_MAX_WIDTH_PX}px)`);
 
 /* =====================================================
@@ -483,6 +486,33 @@ function setMemo(subject, text) {
 }
 
 /**
+ * 授業名の変更に合わせてメモを引き継ぐ。
+ * 旧授業名の課題が1件も残っておらず、新授業名にメモがまだないときだけ移す
+ * （一部の課題だけ名前を変えた場合や、既存の授業にまとめた場合は何もしない）。
+ * @param {string} oldSubject - 変更前の授業名
+ * @param {string} newSubject - 変更後の授業名
+ * @returns {boolean} メモを移したら true
+ */
+function carryOverMemo(oldSubject, newSubject) {
+  if (oldSubject === newSubject || !memos[oldSubject]) return false;
+  if (tasks.some(t => t.subject === oldSubject)) return false;
+  if (memos[newSubject]) return false;
+  memos[newSubject] = memos[oldSubject];
+  delete memos[oldSubject];
+  return saveMemos();
+}
+
+/**
+ * 授業名セレクトの該当する選択肢だけ、メモの印を付け直す（全体を作り直さない）。
+ * @param {string} subject - 授業名
+ * @returns {void}
+ */
+function updateSubjectOptionMark(subject) {
+  const opt = [...subjectFilterSelectEl.options].find(o => o.value === subject);
+  if (opt) opt.textContent = memos[subject] ? subject + MEMO_OPTION_MARK : subject;
+}
+
+/**
  * 保存待ちのメモがあればすぐ保存する（授業の切替・ページ離脱時用）。
  * @returns {void}
  */
@@ -491,7 +521,7 @@ function flushPendingMemo() {
   clearTimeout(memoSaveTimerId);
   memoSaveTimerId = null;
   const subject = memoTextareaEl.dataset.subject;
-  if (subject) setMemo(subject, memoTextareaEl.value);
+  if (subject && setMemo(subject, memoTextareaEl.value)) updateSubjectOptionMark(subject);
 }
 
 /**
@@ -539,7 +569,10 @@ function handleMemoInput() {
   memoSaveStatusEl.textContent = "入力中…";
   memoSaveTimerId = setTimeout(() => {
     memoSaveTimerId = null;
-    if (setMemo(subject, memoTextareaEl.value)) setMemoStatus("保存しました");
+    if (setMemo(subject, memoTextareaEl.value)) {
+      setMemoStatus("保存しました");
+      updateSubjectOptionMark(subject);
+    }
   }, MEMO_SAVE_DELAY_MS);
 }
 
@@ -594,7 +627,7 @@ function refreshSubjectFilterOptions() {
   subjects.forEach(s => {
     const opt = document.createElement("option");
     opt.value = s;
-    opt.textContent = s;
+    opt.textContent = memos[s] ? s + MEMO_OPTION_MARK : s;
     subjectFilterSelectEl.appendChild(opt);
   });
 
@@ -1041,10 +1074,20 @@ function handleSubmitTaskForm() {
     // 既存課題の更新
     const target = tasks.find(t => t.id === editingTaskId);
     if (target) {
+      const oldSubject = target.subject;
       target.subject  = subject;
       target.task     = task;
       target.period   = period;
       target.deadline = deadline;
+
+      // 授業名を変えたら：メモを引き継ぎ、旧授業で絞り込み中なら新しい授業名に追従する
+      if (oldSubject !== subject) {
+        flushPendingMemo();
+        carryOverMemo(oldSubject, subject);
+        if (filterSubject === oldSubject && !tasks.some(t => t.subject === oldSubject)) {
+          filterSubject = subject;
+        }
+      }
     }
     showToast("課題を更新しました", "success");
   } else {
