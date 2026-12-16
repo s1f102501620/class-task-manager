@@ -56,9 +56,25 @@ const VIEW_MODE_STORAGE_KEY = "view_mode_v1";
  * @enum {string}
  */
 const VIEW_MODE = Object.freeze({
-  DAY: "day",
-  WEEK: "week",
+  DAY: "day",   // 1日分の時間割（スマホ幅のみ）
+  WEEK: "week", // 週間カレンダー
+  LIST: "list", // 締切順の課題一覧（週に関係なく全件）
 });
+
+/**
+ * 一覧表示のグループ。上から順に表示する。
+ * @readonly
+ * @type {ReadonlyArray<{id: string, label: string}>}
+ */
+const LIST_GROUPS = Object.freeze([
+  { id: "overdue", label: "期限切れ" },
+  { id: "soon",    label: "今日・明日" },
+  { id: "later",   label: "これから" },
+  { id: "done",    label: "完了" },
+]);
+
+/** 曜日の1文字表記（Date.getDay() の順） */
+const WEEKDAY_CHARS = "日月火水木金土";
 
 /**
  * この幅以下を「スマホ幅」とみなし、日表示を使えるようにする。
@@ -136,6 +152,9 @@ const toastContainerEl     = document.getElementById("toastContainer");
 
 const viewDayBtnEl         = document.getElementById("viewDayBtn");
 const viewWeekBtnEl        = document.getElementById("viewWeekBtn");
+const viewListBtnEl        = document.getElementById("viewListBtn");
+const taskListEl           = document.getElementById("taskList");
+const weekNavEl            = document.getElementById("weekNav");
 
 /* =====================================================
    ユーティリティ（日付）
@@ -233,11 +252,12 @@ function getDefaultDayIndex(weekStart) {
 
 /**
  * 実際に使う表示モードを返す。
- * スマホ幅ならユーザーの選択、PC 幅なら常に週表示。
+ * 日表示はスマホ幅のみ。PC 幅で日表示が選ばれていたら週表示にする。
  * @returns {string} VIEW_MODE のいずれか
  */
 function getEffectiveViewMode() {
-  return narrowScreenQuery.matches ? preferredViewMode : VIEW_MODE.WEEK;
+  if (preferredViewMode === VIEW_MODE.DAY && !narrowScreenQuery.matches) return VIEW_MODE.WEEK;
+  return preferredViewMode;
 }
 
 /**
@@ -247,7 +267,7 @@ function getEffectiveViewMode() {
 function loadViewMode() {
   try {
     const saved = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
-    if (saved === VIEW_MODE.DAY || saved === VIEW_MODE.WEEK) preferredViewMode = saved;
+    if (Object.values(VIEW_MODE).includes(saved)) preferredViewMode = saved;
   } catch (e) {
     console.warn("表示モード読込エラー:", e);
   }
@@ -275,8 +295,14 @@ function setViewMode(mode) {
  */
 function syncViewModeUI(mode) {
   const isDay = mode === VIEW_MODE.DAY;
+  const isList = mode === VIEW_MODE.LIST;
   viewDayBtnEl.setAttribute("aria-pressed", String(isDay));
-  viewWeekBtnEl.setAttribute("aria-pressed", String(!isDay));
+  viewWeekBtnEl.setAttribute("aria-pressed", String(mode === VIEW_MODE.WEEK));
+  viewListBtnEl.setAttribute("aria-pressed", String(isList));
+  // 一覧は週に関係なく全件を出すので、週ナビとカレンダーを隠す
+  weekNavEl.hidden = isList;
+  calendarWrapEl.hidden = isList;
+  taskListEl.hidden = !isList;
   calendarWrapEl.classList.toggle("is-day-view", isDay);
   calendarHeaderEl.classList.toggle("is-day-view", isDay);
   calendarGridEl.classList.toggle("is-day-view", isDay);
@@ -521,11 +547,23 @@ function renderCalendarHeader(weekDates, today, viewMode, filteredTasks) {
 ===================================================== */
 
 /**
+ * 締切日と時限の表示文字列（例: "12/18(金) 3限"）。
+ * @param {Task} taskItem
+ * @returns {string}
+ */
+function formatTaskWhen(taskItem) {
+  const d = parseDateStr(taskItem.deadline);
+  const dateLabel = `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAY_CHARS[d.getDay()]})`;
+  return taskItem.period ? `${dateLabel} ${taskItem.period}限` : dateLabel;
+}
+
+/**
  * 1件の課題カード DOM を組み立てる。
  * @param {Task} taskItem
+ * @param {{showWhen?: boolean}} [options] - showWhen: 締切日・時限も表示する（一覧用）
  * @returns {HTMLElement}
  */
-function buildTaskCard(taskItem) {
+function buildTaskCard(taskItem, options = {}) {
   const card = document.createElement("div");
   card.classList.add("task-card");
 
@@ -578,6 +616,12 @@ function buildTaskCard(taskItem) {
 
   card.appendChild(subjectEl);
   card.appendChild(taskEl);
+  if (options.showWhen) {
+    const whenEl = document.createElement("p");
+    whenEl.classList.add("task-card-when");
+    whenEl.textContent = formatTaskWhen(taskItem);
+    card.appendChild(whenEl);
+  }
   card.appendChild(actions);
 
   return card;
@@ -649,6 +693,72 @@ function renderCalendarGrid(weekDates, today, filteredTasks) {
 }
 
 /* =====================================================
+   描画 ── 課題一覧（締切順）
+===================================================== */
+
+/**
+ * 課題が一覧のどのグループに入るかを返す。
+ * @param {Task} taskItem
+ * @returns {string} LIST_GROUPS の id
+ */
+function getListGroupId(taskItem) {
+  if (taskItem.completed) return "done";
+  const urgency = getUrgency(taskItem);
+  if (urgency === "overdue") return "overdue";
+  if (urgency === "soon") return "soon";
+  return "later";
+}
+
+/**
+ * 締切日 → 時限（未設定は最後）の順に比べる。
+ * @param {Task} a
+ * @param {Task} b
+ * @returns {number}
+ */
+function compareByDeadline(a, b) {
+  if (a.deadline !== b.deadline) return a.deadline < b.deadline ? -1 : 1;
+  const pa = a.period || PERIODS.length + 1;
+  const pb = b.period || PERIODS.length + 1;
+  return pa - pb;
+}
+
+/**
+ * 絞り込み済みの全課題を、グループ（期限切れ／今日・明日／これから／完了）ごとに締切順で描画する。
+ * @param {Task[]} filteredTasks
+ * @returns {void}
+ */
+function renderTaskList(filteredTasks) {
+  taskListEl.innerHTML = "";
+
+  if (filteredTasks.length === 0) {
+    const empty = document.createElement("p");
+    empty.classList.add("empty-hint");
+    empty.textContent = "課題はありません。右下の ＋ から追加してください。";
+    taskListEl.appendChild(empty);
+    return;
+  }
+
+  const sorted = [...filteredTasks].sort(compareByDeadline);
+  LIST_GROUPS.forEach(group => {
+    const items = sorted.filter(t => getListGroupId(t) === group.id);
+    if (items.length === 0) return;
+    // 完了は新しい順の方が見やすい
+    if (group.id === "done") items.reverse();
+
+    const section = document.createElement("section");
+    section.classList.add("task-list-group", `task-list-group--${group.id}`);
+
+    const heading = document.createElement("h2");
+    heading.classList.add("task-list-heading");
+    heading.textContent = `${group.label}（${items.length}）`;
+    section.appendChild(heading);
+
+    items.forEach(t => section.appendChild(buildTaskCard(t, { showWhen: true })));
+    taskListEl.appendChild(section);
+  });
+}
+
+/* =====================================================
    描画 ── エントリーポイント
 ===================================================== */
 
@@ -674,6 +784,13 @@ function renderCalendar() {
 
   // 絞り込み適用
   const filtered = applyFilters(tasks);
+
+  // 一覧モード：週に関係なく全件を締切順で表示して終わり
+  if (viewMode === VIEW_MODE.LIST) {
+    emptyHintEl.hidden = true;
+    renderTaskList(filtered);
+    return;
+  }
 
   // 空状態ヒント
   // ── この週に該当課題があるかどうかを判定 ──
@@ -843,6 +960,7 @@ todayBtnEl.addEventListener("click", () => {
 // 表示切替（日表示 / 週表示）
 viewDayBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.DAY));
 viewWeekBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.WEEK));
+viewListBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.LIST));
 
 // 画面幅がスマホ⇔PC をまたいだら描画し直す（端末の回転・ウィンドウ幅変更）
 narrowScreenQuery.addEventListener("change", renderCalendar);

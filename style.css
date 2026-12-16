@@ -72,6 +72,9 @@ body {
   line-height: 1.5;
 }
 
+/* hidden 属性は display 指定より優先する（.week-nav などの display:flex に負けないように） */
+[hidden] { display: none !important; }
+
 /* スクリーンリーダー専用テキスト */
 .sr-only {
   position: absolute; width: 1px; height: 1px;
@@ -205,11 +208,12 @@ body {
 }
 
 /* =====================================================
-   表示切替（日表示 / 週表示）
-   PC 幅では非表示。スマホ幅のメディアクエリで表示する。
+   表示切替（日表示 / 週表示 / 一覧）
+   「日表示」ボタンは PC 幅では非表示。スマホ幅のメディアクエリで表示する。
 ===================================================== */
 .view-toggle {
-  display: none;
+  display: flex;
+  max-width: 320px;
   background: var(--border-light);
   border-radius: var(--r-full);
   padding: 3px;
@@ -228,6 +232,7 @@ body {
   cursor: pointer;
   transition: background .15s, color .15s;
 }
+.view-toggle-btn--day { display: none; }
 .view-toggle-btn[aria-pressed="true"] {
   background: var(--surface);
   color: var(--accent);
@@ -599,6 +604,62 @@ body {
 }
 
 /* =====================================================
+   課題一覧（締切順）
+   カードは日表示と同じ「文字 ｜ ボタン」の横並び
+===================================================== */
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.task-list-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-list-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.task-list-group--overdue .task-list-heading { color: var(--clr-overdue-border); }
+.task-list-group--soon    .task-list-heading { color: var(--clr-soon-border); }
+
+.task-list .task-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 10px;
+  align-items: center;
+  padding: 10px 10px 10px 12px;
+}
+.task-list .task-card:not(.urgency-overdue):not(.urgency-soon):not(.completed) {
+  border-left-color: rgba(15, 23, 42, .15);
+}
+.task-list .task-card-subject { grid-column: 1; font-size: 14px; }
+.task-list .task-card-task    { grid-column: 1; font-size: 13px; margin: 0; }
+.task-list .task-card-when {
+  grid-column: 1;
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: .75;
+}
+.task-list .card-actions {
+  grid-column: 2;
+  grid-row: 1 / 4;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.task-list .icon-btn {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  font-size: 15px;
+}
+
+/* =====================================================
    FAB（浮かぶ追加ボタン）
 ===================================================== */
 .fab {
@@ -837,7 +898,8 @@ body {
       calc(10px + var(--safe-left));
   }
 
-  .view-toggle { display: flex; }
+  .view-toggle { max-width: none; }
+  .view-toggle-btn--day { display: block; }
 
   /* 週ナビ：矢印を少し小さくしてラベルの幅を確保 */
   .week-nav { gap: 6px; }
