@@ -110,6 +110,9 @@ const BACKUP_VERSION = 1;
 /** 書き出しファイル名の接頭辞。実際は `<接頭辞>-YYYY-MM-DD.json` */
 const BACKUP_FILE_PREFIX = "class-task-manager";
 
+/** 「追加」で読み込むとき、同じ授業のメモの内容が違う場合に間に挟む区切り */
+const MEMO_MERGE_SEPARATOR = "\n\n--- 読み込んだメモ ---\n";
+
 /** 締切日の形式（YYYY-MM-DD） */
 const DATE_STR_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -198,6 +201,12 @@ const memoSaveStatusEl     = document.getElementById("memoSaveStatus");
 const exportBtnEl          = document.getElementById("exportBtn");
 const importBtnEl          = document.getElementById("importBtn");
 const importFileInputEl    = document.getElementById("importFileInput");
+const importOverlayEl      = document.getElementById("importOverlay");
+const importSummaryEl      = document.getElementById("importSummary");
+const importMergeBtnEl     = document.getElementById("importMergeBtn");
+const importReplaceBtnEl   = document.getElementById("importReplaceBtn");
+const importCancelBtnEl    = document.getElementById("importCancelBtn");
+const importCloseBtnEl     = document.getElementById("importCloseBtn");
 
 /* =====================================================
    ユーティリティ（日付）
@@ -681,7 +690,47 @@ function handleExport() {
 }
 
 /**
- * 選ばれたファイルを読み込み、確認のうえ今のデータと置き換える。
+ * 読み込み方法の選択待ちのデータ（ダイアログを開いている間だけ入る）。
+ * @type {{tasks: Task[], memos: Object<string, string>}|null}
+ */
+let pendingImport = null;
+
+/**
+ * 今のデータに読み込んだデータを足し合わせる（「追加」モード）。
+ * - 課題：id（文字列として比較）が同じものは読み込んだ側で上書き、それ以外は追加。
+ * - メモ：片方にしかない授業はそのまま。両方にあって内容が違えば、今のメモの後ろに区切り付きで足す
+ *         （読み込んだメモがすでに今のメモに含まれていれば何もしない）。
+ * 引数は変更せず、新しいオブジェクトを返す。
+ * @param {{tasks: Task[], memos: Object<string, string>}} current
+ * @param {{tasks: Task[], memos: Object<string, string>}} incoming
+ * @returns {{tasks: Task[], memos: Object<string, string>, added: number, updated: number}}
+ */
+function mergeBackup(current, incoming) {
+  const byId = new Map(current.tasks.map(t => [String(t.id), t]));
+  let added = 0;
+  let updated = 0;
+  for (const t of incoming.tasks) {
+    const key = String(t.id);
+    if (byId.has(key)) updated++; else added++;
+    byId.set(key, t);
+  }
+
+  const mergedMemos = { ...current.memos };
+  for (const [subject, text] of Object.entries(incoming.memos)) {
+    const mine = mergedMemos[subject];
+    if (!text) continue;
+    if (!mine) {
+      mergedMemos[subject] = text;
+    } else if (!mine.includes(text)) {
+      mergedMemos[subject] = mine + MEMO_MERGE_SEPARATOR + text;
+    }
+  }
+
+  return { tasks: [...byId.values()], memos: mergedMemos, added, updated };
+}
+
+/**
+ * 選ばれたファイルを確認し、読み込み方法（追加 / 置き換え）を選ぶダイアログを開く。
  * @param {File} file
  * @returns {Promise<void>}
  */
@@ -694,22 +743,61 @@ async function handleImportFile(file) {
     showToast(`読み込めません：${message}`, "error");
     return;
   }
+  openImportDialog(parsed);
+}
 
+/**
+ * 読み込み方法の選択ダイアログを開く。
+ * @param {{tasks: Task[], memos: Object<string, string>}} parsed
+ * @returns {void}
+ */
+function openImportDialog(parsed) {
+  pendingImport = parsed;
   const memoCount = Object.keys(parsed.memos).length;
-  const ok = window.confirm(
-    `課題 ${parsed.tasks.length}件・メモ ${memoCount}件を読み込みます。\n` +
-    `今のデータ（課題 ${tasks.length}件）は置き換えられます。よろしいですか？`
-  );
-  if (!ok) return;
+  importSummaryEl.textContent =
+    `ファイル：課題 ${parsed.tasks.length}件・メモ ${memoCount}件\n` +
+    `今のデータ：課題 ${tasks.length}件・メモ ${Object.keys(memos).length}件`;
+  importOverlayEl.hidden = false;
+  importMergeBtnEl.focus();
+}
 
+/**
+ * 読み込み方法の選択ダイアログを閉じる（データは変えない）。
+ * @returns {void}
+ */
+function closeImportDialog() {
+  importOverlayEl.hidden = true;
+  pendingImport = null;
+}
+
+/**
+ * 選択待ちのデータを指定の方法で反映して保存する。
+ * @param {'merge'|'replace'} mode
+ * @returns {void}
+ */
+function applyImport(mode) {
+  if (!pendingImport) return;
+  const incoming = pendingImport;
+  closeImportDialog();
   flushPendingMemo();
-  tasks = parsed.tasks;
-  memos = parsed.memos;
+
+  let message;
+  if (mode === "merge") {
+    const result = mergeBackup({ tasks, memos }, incoming);
+    tasks = result.tasks;
+    memos = result.memos;
+    message = `課題 ${result.added}件を追加・${result.updated}件を更新しました`;
+  } else {
+    tasks = incoming.tasks;
+    memos = incoming.memos;
+    message = `課題 ${tasks.length}件・メモ ${Object.keys(memos).length}件に置き換えました`;
+  }
+
   saveTasks();
   saveMemos();
   memoTextareaEl.dataset.subject = ""; // 同じ授業を表示中でもメモ欄を読み込んだ内容に更新する
   renderCalendar();
-  showToast(`課題 ${tasks.length}件・メモ ${memoCount}件を読み込みました`);
+  showToast(message);
 }
 
 /* =====================================================
@@ -1345,6 +1433,16 @@ importFileInputEl.addEventListener("change", () => {
   const file = importFileInputEl.files[0];
   importFileInputEl.value = ""; // 同じファイルを続けて選べるように
   if (file) handleImportFile(file);
+});
+importMergeBtnEl.addEventListener("click", () => applyImport("merge"));
+importReplaceBtnEl.addEventListener("click", () => applyImport("replace"));
+importCancelBtnEl.addEventListener("click", closeImportDialog);
+importCloseBtnEl.addEventListener("click", closeImportDialog);
+importOverlayEl.addEventListener("click", (e) => {
+  if (e.target === importOverlayEl) closeImportDialog();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !importOverlayEl.hidden) closeImportDialog();
 });
 
 /* =====================================================

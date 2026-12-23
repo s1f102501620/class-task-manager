@@ -131,6 +131,28 @@
     </div>
   </div>
 
+  <!-- 読み込み方法の選択（追加 / 置き換え） -->
+  <div id="importOverlay" class="modal-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <div class="modal-header">
+        <h2 id="importTitle">データの読み込み</h2>
+        <button id="importCloseBtn" class="modal-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <p id="importSummary" class="import-summary"></p>
+      <div class="import-choices">
+        <button id="importMergeBtn" class="import-choice" type="button">
+          <span class="import-choice-title">追加する</span>
+          <span class="import-choice-desc">今のデータを残して足す。同じ課題は読み込んだ内容で更新</span>
+        </button>
+        <button id="importReplaceBtn" class="import-choice import-choice-danger" type="button">
+          <span class="import-choice-title">置き換える</span>
+          <span class="import-choice-desc">今のデータを消して、ファイルの内容だけにする</span>
+        </button>
+      </div>
+      <button id="importCancelBtn" class="import-cancel" type="button">キャンセル</button>
+    </div>
+  </div>
+
   <!-- Toast コンテナ -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
