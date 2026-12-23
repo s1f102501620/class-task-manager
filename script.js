@@ -110,6 +110,9 @@ const BACKUP_VERSION = 1;
 /** 書き出しファイル名の接頭辞。実際は `<接頭辞>-YYYY-MM-DD.json` */
 const BACKUP_FILE_PREFIX = "class-task-manager";
 
+/** ブラウザのタブ名（index.html の <title> と同じ） */
+const APP_TITLE = "授業・課題管理";
+
 /** 「追加」で読み込むとき、同じ授業のメモの内容が違う場合に間に挟む区切り */
 const MEMO_MERGE_SEPARATOR = "\n\n--- 読み込んだメモ ---\n";
 
@@ -422,6 +425,17 @@ function getUrgency(task) {
   if (dl < today) return "overdue";
   if (dl <= addDays(today, 1)) return "soon";
   return "normal";
+}
+
+/**
+ * ブラウザのタブ名（document.title）を更新する。
+ * 期限切れ・今日・明日締切の未完了課題があれば「(2) 授業・課題管理」のように件数を付ける。
+ * 絞り込みに関係なく全課題で数える（別タブを見ていても気づけるように）。
+ * @returns {void}
+ */
+function updateDocumentTitle() {
+  const urgentCount = tasks.filter(t => getUrgency(t) !== "normal").length;
+  document.title = (urgentCount > 0 ? `(${urgentCount}) ` : "") + APP_TITLE;
 }
 
 /* =====================================================
@@ -1165,6 +1179,9 @@ function renderCalendar() {
   const today     = getToday();
   const weekDates = DAY_LABELS.map((_, i) => addDays(currentWeekStart, i));
 
+  // タブ名に急ぎの件数
+  updateDocumentTitle();
+
   // 週ラベル更新
   weekRangeLabelEl.textContent = formatWeekRangeLabel(weekDates[0], weekDates[4]);
 
@@ -1425,6 +1442,11 @@ subjectFilterSelectEl.addEventListener("change", e => {
 memoTextareaEl.addEventListener("input", handleMemoInput);
 memoTextareaEl.addEventListener("blur", flushPendingMemo);
 window.addEventListener("pagehide", flushPendingMemo);
+
+// 開きっぱなしで日付が変わっても、画面に戻ったときに色分け・タブ名を今日基準で描き直す
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") renderCalendar();
+});
 
 // データの書き出し・読み込み
 exportBtnEl.addEventListener("click", handleExport);
