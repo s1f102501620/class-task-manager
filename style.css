@@ -620,6 +620,9 @@ body {
 }
 
 .task-list-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 13px;
   font-weight: 700;
@@ -631,7 +634,8 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 36px;
   padding: 4px 0;
   border: none;
@@ -653,6 +657,25 @@ body {
   outline: 2px solid currentColor;
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+/* 「完了」見出し横の「古い完了を削除」ボタン（確認ダイアログ付き） */
+.task-list-purge {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 1px solid var(--clr-overdue-border);
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--clr-overdue-border);
+  cursor: pointer;
+}
+.task-list-purge:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .task-list-body {

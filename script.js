@@ -76,6 +76,9 @@ const LIST_GROUPS = Object.freeze([
 /** 「完了」グループがこの件数を超えたら、一覧で最初から折りたたんでおく */
 const DONE_GROUP_AUTO_COLLAPSE_COUNT = 10;
 
+/** 締切からこの日数以上たった完了済みの課題を「古い完了」として、一覧からまとめて削除できる */
+const OLD_DONE_THRESHOLD_DAYS = 30;
+
 /** 曜日の1文字表記（Date.getDay() の順） */
 const WEEKDAY_CHARS = "日月火水木金土";
 
@@ -1182,6 +1185,19 @@ function renderTaskList(filteredTasks) {
     toggleBtn.setAttribute("aria-controls", bodyId);
     toggleBtn.textContent = `${group.label}（${items.length}）`;
     heading.appendChild(toggleBtn);
+
+    // 「完了」グループには、古い完了済みをまとめて削除するボタンを付ける（対象があるときだけ）
+    if (group.id === "done") {
+      const oldDoneCount = items.filter(isOldCompletedTask).length;
+      if (oldDoneCount > 0) {
+        const purgeBtn = document.createElement("button");
+        purgeBtn.type = "button";
+        purgeBtn.classList.add("task-list-purge");
+        purgeBtn.textContent = `古い完了を削除（${oldDoneCount}）`;
+        purgeBtn.title = `締切から${OLD_DONE_THRESHOLD_DAYS}日以上たった完了済みの課題を削除します`;
+        heading.appendChild(purgeBtn);
+      }
+    }
     section.appendChild(heading);
 
     const body = document.createElement("div");
@@ -1213,6 +1229,10 @@ function isListGroupCollapsedByDefault(groupId, itemCount) {
  * @returns {void}
  */
 function handleListGroupToggle(event) {
+  if (event.target.closest(".task-list-purge")) {
+    handlePurgeOldCompleted();
+    return;
+  }
   const toggleBtn = event.target.closest(".task-list-toggle");
   if (!toggleBtn) return;
   const groupId = toggleBtn.dataset.groupId;
@@ -1304,6 +1324,35 @@ function handleDeleteTask(taskItem) {
   saveTasks();
   renderCalendar();
   showToast("課題を削除しました", "success");
+}
+
+/**
+ * 完了済みで、締切から OLD_DONE_THRESHOLD_DAYS 日以上たった課題かどうか。
+ * @param {Task} taskItem
+ * @returns {boolean}
+ */
+function isOldCompletedTask(taskItem) {
+  if (!taskItem.completed) return false;
+  const thresholdDate = addDays(getToday(), -OLD_DONE_THRESHOLD_DAYS);
+  return parseDateStr(taskItem.deadline) <= thresholdDate;
+}
+
+/**
+ * 一覧に表示中（絞り込み済み）の「古い完了」課題を、確認のうえまとめて削除する。
+ * 授業で絞り込んでいるときは、その授業の分だけが対象になる。
+ * @returns {void}
+ */
+function handlePurgeOldCompleted() {
+  const targetIds = new Set(applyFilters(tasks).filter(isOldCompletedTask).map(t => t.id));
+  if (targetIds.size === 0) return;
+
+  const message = `締切から${OLD_DONE_THRESHOLD_DAYS}日以上たった完了済みの課題 ${targetIds.size} 件を削除します。\n元に戻せません。よろしいですか？`;
+  if (!window.confirm(message)) return;
+
+  tasks = tasks.filter(t => !targetIds.has(t.id));
+  saveTasks();
+  renderCalendar();
+  showToast(`${targetIds.size} 件の古い完了を削除しました`, "success");
 }
 
 /* =====================================================
