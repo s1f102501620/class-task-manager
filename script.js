@@ -47,6 +47,12 @@ const STORAGE_KEY = "tasks_v3";
 /** Toast の表示時間（ms） */
 const TOAST_DURATION_MS = 2000;
 
+/** 「元に戻す」付きトーストの表示時間（ミリ秒）。押す余裕を持たせるため通常より長め */
+const UNDO_TOAST_DURATION_MS = 5000;
+
+/** トーストが消えるアニメーションの長さ（ミリ秒）。style.css の toast-out と合わせる */
+const TOAST_FADE_MS = 200;
+
 /** 表示モード（日表示 / 週表示）を保存する localStorage のキー */
 const VIEW_MODE_STORAGE_KEY = "view_mode_v1";
 
@@ -846,6 +852,67 @@ function showToast(message, type = "success") {
   setTimeout(() => el.remove(), TOAST_DURATION_MS + 300);
 }
 
+/**
+ * 「元に戻す」ボタン付きのトーストを表示する。押すと onUndo を1回だけ呼んでトーストを消す。
+ * 表示時間は UNDO_TOAST_DURATION_MS。新しい「元に戻す」トーストが出たら、古いものは消す
+ * （古い操作を後から戻すと、間の操作と食い違うことがあるため）。
+ * @param {string} message
+ * @param {() => void} onUndo
+ * @returns {void}
+ */
+function showUndoToast(message, onUndo) {
+  toastContainerEl.querySelectorAll(".toast-undo").forEach(t => t.remove());
+
+  const el = document.createElement("div");
+  el.classList.add("toast", "toast-success", "toast-undo");
+  el.style.setProperty("--toast-out-delay", `${UNDO_TOAST_DURATION_MS - TOAST_FADE_MS}ms`);
+  el.setAttribute("role", "status");
+
+  const text = document.createElement("span");
+  text.textContent = message;
+  const undoBtn = document.createElement("button");
+  undoBtn.type = "button";
+  undoBtn.classList.add("toast-undo-btn");
+  undoBtn.textContent = "元に戻す";
+  undoBtn.addEventListener("click", () => {
+    el.remove();
+    onUndo();
+  }, { once: true });
+
+  el.append(text, undoBtn);
+  toastContainerEl.appendChild(el);
+  setTimeout(() => el.remove(), UNDO_TOAST_DURATION_MS + TOAST_FADE_MS);
+}
+
+/**
+ * tasks から条件に合う課題を取り除き、元の位置つきで返す（元に戻すときに同じ順へ戻すため）。
+ * @param {(t: Task) => boolean} shouldRemove
+ * @returns {Array<{index: number, task: Task}>} 取り除いた課題（index の昇順）
+ */
+function removeTasksWithPositions(shouldRemove) {
+  const removed = [];
+  tasks.forEach((t, index) => { if (shouldRemove(t)) removed.push({ index, task: t }); });
+  tasks = tasks.filter(t => !shouldRemove(t));
+  return removed;
+}
+
+/**
+ * removeTasksWithPositions で取り除いた課題を元の位置に戻し、保存・再描画する。
+ * 間に追加された課題があっても消さない（位置が末尾を超える分は末尾に足す）。
+ * 同じ id の課題がすでにある場合（読み込みなどで戻っている）は重複させない。
+ * @param {Array<{index: number, task: Task}>} removed
+ * @returns {void}
+ */
+function restoreRemovedTasks(removed) {
+  const existingIds = new Set(tasks.map(t => String(t.id)));
+  removed
+    .filter(({ task }) => !existingIds.has(String(task.id)))
+    .forEach(({ index, task }) => tasks.splice(Math.min(index, tasks.length), 0, task));
+  saveTasks();
+  renderCalendar();
+  showToast("元に戻しました", "success");
+}
+
 /* =====================================================
    絞り込み
 ===================================================== */
@@ -1320,10 +1387,10 @@ function handleToggleComplete(taskItem) {
  * @returns {void}
  */
 function handleDeleteTask(taskItem) {
-  tasks = tasks.filter(t => t.id !== taskItem.id);
+  const removed = removeTasksWithPositions(t => t.id === taskItem.id);
   saveTasks();
   renderCalendar();
-  showToast("課題を削除しました", "success");
+  showUndoToast("課題を削除しました", () => restoreRemovedTasks(removed));
 }
 
 /**
@@ -1346,13 +1413,13 @@ function handlePurgeOldCompleted() {
   const targetIds = new Set(applyFilters(tasks).filter(isOldCompletedTask).map(t => t.id));
   if (targetIds.size === 0) return;
 
-  const message = `締切から${OLD_DONE_THRESHOLD_DAYS}日以上たった完了済みの課題 ${targetIds.size} 件を削除します。\n元に戻せません。よろしいですか？`;
+  const message = `締切から${OLD_DONE_THRESHOLD_DAYS}日以上たった完了済みの課題 ${targetIds.size} 件を削除します。\nよろしいですか？（削除直後なら「元に戻す」で戻せます）`;
   if (!window.confirm(message)) return;
 
-  tasks = tasks.filter(t => !targetIds.has(t.id));
+  const removed = removeTasksWithPositions(t => targetIds.has(t.id));
   saveTasks();
   renderCalendar();
-  showToast(`${targetIds.size} 件の古い完了を削除しました`, "success");
+  showUndoToast(`${removed.length} 件の古い完了を削除しました`, () => restoreRemovedTasks(removed));
 }
 
 /* =====================================================

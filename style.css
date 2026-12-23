@@ -883,8 +883,32 @@ body {
   box-shadow: 0 4px 16px rgba(0,0,0,.18);
   opacity: 0;
   transform: translateY(8px);
-  animation: toast-in .2s ease-out forwards, toast-out .2s ease-in forwards 1.8s;
+  animation: toast-in .2s ease-out forwards, toast-out .2s ease-in forwards var(--toast-out-delay, 1.8s);
 }
+
+/* 「元に戻す」付きトースト：文字とボタンを横並び。ボタンは押せるように pointer-events を戻す */
+.toast.toast-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 6px 6px 16px;
+  text-align: left;
+  pointer-events: auto;
+}
+.toast-undo-btn {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(255,255,255,.6);
+  border-radius: var(--r-sm);
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+}
+.toast-undo-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .toast.toast-success { background: #065f46; }
 .toast.toast-error   { background: #7f1d1d; }
 
