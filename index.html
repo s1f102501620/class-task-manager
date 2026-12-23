@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>授業・課題管理</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -15,7 +15,7 @@
     <header class="app-header">
       <h1 class="app-title">授業・課題管理</h1>
 
-      <nav class="week-nav" aria-label="週ナビゲーション">
+      <nav id="weekNav" class="week-nav" aria-label="週ナビゲーション">
         <button id="prevWeekBtn" class="nav-arrow" type="button" aria-label="前の週へ">
           <span aria-hidden="true">‹</span>
         </button>
@@ -41,6 +41,24 @@
       </select>
     </div>
 
+    <!-- 授業メモ（授業名で絞り込んだときだけ表示。入力すると自動保存） -->
+    <section id="memoPanel" class="memo-panel" hidden aria-labelledby="memoPanelTitle">
+      <div class="memo-panel-header">
+        <h2 id="memoPanelTitle" class="memo-panel-title">授業メモ</h2>
+        <span id="memoSaveStatus" class="memo-save-status" aria-live="polite"></span>
+      </div>
+      <label class="sr-only" for="memoTextarea">授業メモ</label>
+      <textarea id="memoTextarea" class="memo-textarea" rows="3"
+        placeholder="教室・評価方法・持ち物など、この授業のメモ（自動保存）"></textarea>
+    </section>
+
+    <!-- 表示切替（「日」はスマホ幅のときだけ CSS で表示される） -->
+    <div class="view-toggle" role="group" aria-label="表示切替">
+      <button id="viewDayBtn"  class="view-toggle-btn view-toggle-btn--day" type="button" aria-pressed="true">日表示</button>
+      <button id="viewWeekBtn" class="view-toggle-btn" type="button" aria-pressed="false">週表示</button>
+      <button id="viewListBtn" class="view-toggle-btn" type="button" aria-pressed="false">一覧</button>
+    </div>
+
     <!-- 凡例 -->
     <div class="legend" aria-hidden="true">
       <span class="legend-item"><span class="legend-dot legend-dot--overdue"></span>期限切れ</span>
@@ -54,13 +72,24 @@
     </p>
 
     <!-- カレンダー本体 -->
-    <div class="calendar-wrap">
+    <div id="calendarWrap" class="calendar-wrap">
       <!-- 曜日ヘッダー（JS が .day-header を生成してここに入れる） -->
       <div id="calendarHeader" class="calendar-header"></div>
 
       <!-- グリッド本体 -->
       <div id="calendarGrid" class="calendar-grid"></div>
     </div>
+
+    <!-- 課題一覧（締切順。一覧モードのときだけ表示） -->
+    <div id="taskList" class="task-list" hidden></div>
+
+    <!-- データの書き出し・読み込み（機種変更・バックアップ用） -->
+    <footer class="data-tools" aria-label="データのバックアップ">
+      <span class="data-tools-label">データ</span>
+      <button id="exportBtn" class="data-tools-btn" type="button">書き出し</button>
+      <button id="importBtn" class="data-tools-btn" type="button">読み込み</button>
+      <input id="importFileInput" type="file" accept="application/json,.json" hidden />
+    </footer>
 
   </div><!-- /.app -->
 
@@ -99,6 +128,28 @@
 
         <button id="submitButton" type="button">課題を追加</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 読み込み方法の選択（追加 / 置き換え） -->
+  <div id="importOverlay" class="modal-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <div class="modal-header">
+        <h2 id="importTitle">データの読み込み</h2>
+        <button id="importCloseBtn" class="modal-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <p id="importSummary" class="import-summary"></p>
+      <div class="import-choices">
+        <button id="importMergeBtn" class="import-choice" type="button">
+          <span class="import-choice-title">追加する</span>
+          <span class="import-choice-desc">今のデータを残して足す。同じ課題は読み込んだ内容で更新</span>
+        </button>
+        <button id="importReplaceBtn" class="import-choice import-choice-danger" type="button">
+          <span class="import-choice-title">置き換える</span>
+          <span class="import-choice-desc">今のデータを消して、ファイルの内容だけにする</span>
+        </button>
+      </div>
+      <button id="importCancelBtn" class="import-cancel" type="button">キャンセル</button>
     </div>
   </div>
 

@@ -47,6 +47,92 @@ const STORAGE_KEY = "tasks_v3";
 /** Toast の表示時間（ms） */
 const TOAST_DURATION_MS = 2000;
 
+/** 「元に戻す」付きトーストの表示時間（ミリ秒）。押す余裕を持たせるため通常より長め */
+const UNDO_TOAST_DURATION_MS = 5000;
+
+/** トーストが消えるアニメーションの長さ（ミリ秒）。style.css の toast-out と合わせる */
+const TOAST_FADE_MS = 200;
+
+/** 表示モード（日表示 / 週表示）を保存する localStorage のキー */
+const VIEW_MODE_STORAGE_KEY = "view_mode_v1";
+
+/**
+ * 表示モードの種類。
+ * @readonly
+ * @enum {string}
+ */
+const VIEW_MODE = Object.freeze({
+  DAY: "day",   // 1日分の時間割（スマホ幅のみ）
+  WEEK: "week", // 週間カレンダー
+  LIST: "list", // 締切順の課題一覧（週に関係なく全件）
+});
+
+/**
+ * 一覧表示のグループ。上から順に表示する。
+ * @readonly
+ * @type {ReadonlyArray<{id: string, label: string}>}
+ */
+const LIST_GROUPS = Object.freeze([
+  { id: "overdue", label: "期限切れ" },
+  { id: "soon",    label: "今日・明日" },
+  { id: "later",   label: "これから" },
+  { id: "done",    label: "完了" },
+]);
+
+/** 「完了」グループがこの件数を超えたら、一覧で最初から折りたたんでおく */
+const DONE_GROUP_AUTO_COLLAPSE_COUNT = 10;
+
+/** 締切からこの日数以上たった完了済みの課題を「古い完了」として、一覧からまとめて削除できる */
+const OLD_DONE_THRESHOLD_DAYS = 30;
+
+/** 曜日の1文字表記（Date.getDay() の順） */
+const WEEKDAY_CHARS = "日月火水木金土";
+
+/**
+ * この幅以下を「スマホ幅」とみなし、日表示を使えるようにする。
+ * style.css の @media (max-width: 480px) と値を揃えること。
+ */
+const NARROW_SCREEN_MAX_WIDTH_PX = 480;
+
+/** 日表示で「スワイプした」とみなす横方向の最小移動量（px） */
+const SWIPE_MIN_DISTANCE_PX = 60;
+
+/** 横移動が縦移動の何倍以上ならスワイプとみなすか（縦スクロールとの区別） */
+const SWIPE_DIRECTION_RATIO = 1.5;
+
+/** スマホ幅かどうかを監視する MediaQueryList */
+/** 授業メモの保存キー。値は `{ [授業名]: string }` の JSON（課題データとは別キー） */
+const MEMO_STORAGE_KEY = "memos_v1";
+
+/** メモ入力が止まってから保存するまでの待ち時間（ミリ秒） */
+const MEMO_SAVE_DELAY_MS = 500;
+
+/** 「保存しました」表示を消すまでの時間（ミリ秒） */
+const MEMO_STATUS_CLEAR_MS = 1500;
+
+/** 授業名セレクトで、メモがある授業の後ろに付ける印 */
+const MEMO_OPTION_MARK = " 📝";
+
+/** 書き出しファイルの識別子（他アプリの JSON を誤って読み込まないため） */
+const BACKUP_FORMAT = "class-task-manager-backup";
+
+/** 書き出しファイルの形式バージョン（形式を変えたら上げる） */
+const BACKUP_VERSION = 1;
+
+/** 書き出しファイル名の接頭辞。実際は `<接頭辞>-YYYY-MM-DD.json` */
+const BACKUP_FILE_PREFIX = "class-task-manager";
+
+/** ブラウザのタブ名（index.html の <title> と同じ） */
+const APP_TITLE = "授業・課題管理";
+
+/** 「追加」で読み込むとき、同じ授業のメモの内容が違う場合に間に挟む区切り */
+const MEMO_MERGE_SEPARATOR = "\n\n--- 読み込んだメモ ---\n";
+
+/** 締切日の形式（YYYY-MM-DD） */
+const DATE_STR_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+const narrowScreenQuery = window.matchMedia(`(max-width: ${NARROW_SCREEN_MAX_WIDTH_PX}px)`);
+
 /* =====================================================
    状態変数
 ===================================================== */
@@ -66,6 +152,36 @@ let filterStatus = "all";
 /** 授業名絞り込み（空文字 = 絞り込みなし） */
 let filterSubject = "";
 
+/**
+ * スマホ幅でユーザーが選んだ表示モード。
+ * PC 幅では常に週表示になる（getEffectiveViewMode を参照）。
+ * @type {string}
+ */
+/**
+ * 授業ごとのメモ。キーは授業名。
+ * @type {Object<string, string>}
+ */
+let memos = {};
+
+/** メモ保存のデバウンス用タイマー ID */
+let memoSaveTimerId = null;
+
+/** 「保存しました」表示を消すタイマー ID */
+let memoStatusTimerId = null;
+
+let preferredViewMode = VIEW_MODE.DAY;
+
+/** 日表示で選択中の曜日インデックス（0 = 月 〜 4 = 金） */
+let selectedDayIndex = getDefaultDayIndex(currentWeekStart);
+
+/**
+ * 一覧表示でユーザーが開閉したグループの状態（キー: LIST_GROUPS の id、値: true = 折りたたみ）。
+ * 再描画しても保たれるが、保存はしない（リロードで初期状態に戻る）。
+ * ユーザーが触っていないグループは isListGroupCollapsedByDefault() に従う。
+ * @type {Map<string, boolean>}
+ */
+const listGroupCollapseOverrides = new Map();
+
 /* =====================================================
    DOM 参照
 ===================================================== */
@@ -77,6 +193,7 @@ const deadlineInputEl      = document.getElementById("deadlineInput");
 const submitButtonEl       = document.getElementById("submitButton");
 const modalTitleEl         = document.getElementById("modalTitle");
 
+const calendarWrapEl       = document.getElementById("calendarWrap");
 const calendarHeaderEl     = document.getElementById("calendarHeader");
 const calendarGridEl       = document.getElementById("calendarGrid");
 const emptyHintEl          = document.getElementById("emptyHint");
@@ -94,6 +211,25 @@ const filterIncompleteBtnEl= document.getElementById("filterIncompleteBtn");
 const subjectFilterSelectEl= document.getElementById("subjectFilterSelect");
 
 const toastContainerEl     = document.getElementById("toastContainer");
+
+const viewDayBtnEl         = document.getElementById("viewDayBtn");
+const viewWeekBtnEl        = document.getElementById("viewWeekBtn");
+const viewListBtnEl        = document.getElementById("viewListBtn");
+const taskListEl           = document.getElementById("taskList");
+const weekNavEl            = document.getElementById("weekNav");
+const memoPanelEl          = document.getElementById("memoPanel");
+const memoPanelTitleEl     = document.getElementById("memoPanelTitle");
+const memoTextareaEl       = document.getElementById("memoTextarea");
+const memoSaveStatusEl     = document.getElementById("memoSaveStatus");
+const exportBtnEl          = document.getElementById("exportBtn");
+const importBtnEl          = document.getElementById("importBtn");
+const importFileInputEl    = document.getElementById("importFileInput");
+const importOverlayEl      = document.getElementById("importOverlay");
+const importSummaryEl      = document.getElementById("importSummary");
+const importMergeBtnEl     = document.getElementById("importMergeBtn");
+const importReplaceBtnEl   = document.getElementById("importReplaceBtn");
+const importCancelBtnEl    = document.getElementById("importCancelBtn");
+const importCloseBtnEl     = document.getElementById("importCloseBtn");
 
 /* =====================================================
    ユーティリティ（日付）
@@ -173,6 +309,101 @@ function getToday() {
   return d;
 }
 
+/**
+ * 指定週で日表示の初期選択にする曜日インデックスを返す。
+ * 今日がその週の平日なら今日、そうでなければ月曜（0）。
+ * @param {Date} weekStart - 週の月曜日
+ * @returns {number} 0〜4
+ */
+function getDefaultDayIndex(weekStart) {
+  const today = getToday();
+  const index = DAY_LABELS.findIndex((_, i) => isSameDate(addDays(weekStart, i), today));
+  return index >= 0 ? index : 0;
+}
+
+/* =====================================================
+   表示モード（日表示 / 週表示）
+===================================================== */
+
+/**
+ * 実際に使う表示モードを返す。
+ * 日表示はスマホ幅のみ。PC 幅で日表示が選ばれていたら週表示にする。
+ * @returns {string} VIEW_MODE のいずれか
+ */
+function getEffectiveViewMode() {
+  if (preferredViewMode === VIEW_MODE.DAY && !narrowScreenQuery.matches) return VIEW_MODE.WEEK;
+  return preferredViewMode;
+}
+
+/**
+ * 表示モードの設定を localStorage から読み込む。
+ * @returns {void}
+ */
+function loadViewMode() {
+  try {
+    const saved = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    if (Object.values(VIEW_MODE).includes(saved)) preferredViewMode = saved;
+  } catch (e) {
+    console.warn("表示モード読込エラー:", e);
+  }
+}
+
+/**
+ * 表示モードを変更して保存・再描画する。
+ * @param {string} mode - VIEW_MODE のいずれか
+ * @returns {void}
+ */
+function setViewMode(mode) {
+  preferredViewMode = mode;
+  try {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch (e) {
+    console.warn("表示モード保存エラー:", e);
+  }
+  renderCalendar();
+}
+
+/**
+ * 表示切替ボタンの押下状態と、カレンダーのモード用クラスを同期する。
+ * @param {string} mode - 実際に使う表示モード
+ * @returns {void}
+ */
+function syncViewModeUI(mode) {
+  const isDay = mode === VIEW_MODE.DAY;
+  const isList = mode === VIEW_MODE.LIST;
+  viewDayBtnEl.setAttribute("aria-pressed", String(isDay));
+  viewWeekBtnEl.setAttribute("aria-pressed", String(mode === VIEW_MODE.WEEK));
+  viewListBtnEl.setAttribute("aria-pressed", String(isList));
+  // 一覧は週に関係なく全件を出すので、週ナビとカレンダーを隠す
+  weekNavEl.hidden = isList;
+  calendarWrapEl.hidden = isList;
+  taskListEl.hidden = !isList;
+  calendarWrapEl.classList.toggle("is-day-view", isDay);
+  calendarHeaderEl.classList.toggle("is-day-view", isDay);
+  calendarGridEl.classList.toggle("is-day-view", isDay);
+}
+
+/**
+ * 日表示の選択日を前後に動かす。週の端を越えたら前後の週へ移る
+ * （金曜の次 → 翌週の月曜、月曜の前 → 前週の金曜）。
+ * @param {number} step - +1 で次の日、-1 で前の日
+ * @returns {void}
+ */
+function moveSelectedDay(step) {
+  const lastIndex = DAY_LABELS.length - 1;
+  const next = selectedDayIndex + step;
+  if (next > lastIndex) {
+    currentWeekStart = addDays(currentWeekStart, 7);
+    selectedDayIndex = 0;
+  } else if (next < 0) {
+    currentWeekStart = addDays(currentWeekStart, -7);
+    selectedDayIndex = lastIndex;
+  } else {
+    selectedDayIndex = next;
+  }
+  renderCalendar();
+}
+
 /* =====================================================
    ユーティリティ（色・表示）
 ===================================================== */
@@ -216,6 +447,17 @@ function getUrgency(task) {
   return "normal";
 }
 
+/**
+ * ブラウザのタブ名（document.title）を更新する。
+ * 期限切れ・今日・明日締切の未完了課題があれば「(2) 授業・課題管理」のように件数を付ける。
+ * 絞り込みに関係なく全課題で数える（別タブを見ていても気づけるように）。
+ * @returns {void}
+ */
+function updateDocumentTitle() {
+  const urgentCount = tasks.filter(t => getUrgency(t) !== "normal").length;
+  document.title = (urgentCount > 0 ? `(${urgentCount}) ` : "") + APP_TITLE;
+}
+
 /* =====================================================
    ストレージ
 ===================================================== */
@@ -252,6 +494,347 @@ function loadTasks() {
 }
 
 /* =====================================================
+   授業メモ（localStorage: memos_v1）
+===================================================== */
+
+/**
+ * localStorage から授業メモを読み込む。壊れていたら空にする。
+ * @returns {void}
+ */
+function loadMemos() {
+  try {
+    const raw = localStorage.getItem(MEMO_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    memos = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) {
+    console.warn("メモ読込エラー:", e);
+    memos = {};
+  }
+}
+
+/**
+ * 授業メモを localStorage に保存する。
+ * @returns {boolean} 保存に成功したら true
+ */
+function saveMemos() {
+  try {
+    localStorage.setItem(MEMO_STORAGE_KEY, JSON.stringify(memos));
+    return true;
+  } catch (e) {
+    console.warn("メモ保存エラー:", e);
+    showToast("メモの保存に失敗しました", "error");
+    return false;
+  }
+}
+
+/**
+ * 指定した授業のメモを更新して保存する。空文字ならキーごと消す。
+ * @param {string} subject - 授業名
+ * @param {string} text    - メモ本文
+ * @returns {boolean} 保存に成功したら true
+ */
+function setMemo(subject, text) {
+  if (!subject) return false;
+  if (text.trim() === "") {
+    delete memos[subject];
+  } else {
+    memos[subject] = text;
+  }
+  return saveMemos();
+}
+
+/**
+ * 授業名の変更に合わせてメモを引き継ぐ。
+ * 旧授業名の課題が1件も残っておらず、新授業名にメモがまだないときだけ移す
+ * （一部の課題だけ名前を変えた場合や、既存の授業にまとめた場合は何もしない）。
+ * @param {string} oldSubject - 変更前の授業名
+ * @param {string} newSubject - 変更後の授業名
+ * @returns {boolean} メモを移したら true
+ */
+function carryOverMemo(oldSubject, newSubject) {
+  if (oldSubject === newSubject || !memos[oldSubject]) return false;
+  if (tasks.some(t => t.subject === oldSubject)) return false;
+  if (memos[newSubject]) return false;
+  memos[newSubject] = memos[oldSubject];
+  delete memos[oldSubject];
+  return saveMemos();
+}
+
+/**
+ * 授業名セレクトの該当する選択肢だけ、メモの印を付け直す（全体を作り直さない）。
+ * @param {string} subject - 授業名
+ * @returns {void}
+ */
+function updateSubjectOptionMark(subject) {
+  const opt = [...subjectFilterSelectEl.options].find(o => o.value === subject);
+  if (opt) opt.textContent = memos[subject] ? subject + MEMO_OPTION_MARK : subject;
+}
+
+/**
+ * 保存待ちのメモがあればすぐ保存する（授業の切替・ページ離脱時用）。
+ * @returns {void}
+ */
+function flushPendingMemo() {
+  if (memoSaveTimerId === null) return;
+  clearTimeout(memoSaveTimerId);
+  memoSaveTimerId = null;
+  const subject = memoTextareaEl.dataset.subject;
+  if (subject && setMemo(subject, memoTextareaEl.value)) updateSubjectOptionMark(subject);
+}
+
+/**
+ * 保存状態の表示を更新する。
+ * @param {string} text - 表示する文言（空で消す）
+ * @returns {void}
+ */
+function setMemoStatus(text) {
+  clearTimeout(memoStatusTimerId);
+  memoSaveStatusEl.textContent = text;
+  if (text) {
+    memoStatusTimerId = setTimeout(() => { memoSaveStatusEl.textContent = ""; }, MEMO_STATUS_CLEAR_MS);
+  }
+}
+
+/**
+ * 授業名の絞り込みに合わせてメモパネルを表示／非表示にする。
+ * 授業が選ばれていればその授業のメモを入れる。
+ * @returns {void}
+ */
+function renderMemoPanel() {
+  if (!filterSubject) {
+    memoPanelEl.hidden = true;
+    memoTextareaEl.dataset.subject = "";
+    return;
+  }
+  memoPanelEl.hidden = false;
+  memoPanelTitleEl.textContent = `${filterSubject} のメモ`;
+  // 入力中（同じ授業）の再描画では中身を上書きしない
+  if (memoTextareaEl.dataset.subject !== filterSubject) {
+    memoTextareaEl.dataset.subject = filterSubject;
+    memoTextareaEl.value = memos[filterSubject] || "";
+    setMemoStatus("");
+  }
+}
+
+/**
+ * メモ入力時：少し待ってから保存する（デバウンス）。
+ * @returns {void}
+ */
+function handleMemoInput() {
+  const subject = memoTextareaEl.dataset.subject;
+  if (!subject) return;
+  clearTimeout(memoSaveTimerId);
+  memoSaveStatusEl.textContent = "入力中…";
+  memoSaveTimerId = setTimeout(() => {
+    memoSaveTimerId = null;
+    if (setMemo(subject, memoTextareaEl.value)) {
+      setMemoStatus("保存しました");
+      updateSubjectOptionMark(subject);
+    }
+  }, MEMO_SAVE_DELAY_MS);
+}
+
+/* =====================================================
+   データの書き出し・読み込み（tasks_v3 + memos_v1 を1ファイルに）
+===================================================== */
+
+/**
+ * @typedef {Object} BackupFile
+ * @property {string} format     - 常に BACKUP_FORMAT
+ * @property {number} version    - BACKUP_VERSION
+ * @property {string} exportedAt - 書き出し日時（ISO 文字列）
+ * @property {Task[]} tasks      - 課題
+ * @property {Object<string, string>} memos - 授業メモ
+ */
+
+/**
+ * 今のデータを書き出し用のオブジェクトにまとめる。
+ * @returns {BackupFile}
+ */
+function buildBackup() {
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    tasks,
+    memos,
+  };
+}
+
+/**
+ * 課題1件の形式が正しいか確認する。
+ * @param {*} t
+ * @returns {boolean}
+ */
+function isValidTask(t) {
+  return !!t && typeof t === "object"
+    && (typeof t.id === "number" || typeof t.id === "string")
+    && typeof t.subject === "string"
+    && typeof t.task === "string"
+    && typeof t.deadline === "string" && DATE_STR_PATTERN.test(t.deadline)
+    && (t.period === null || t.period === undefined
+        || (Number.isInteger(t.period) && t.period >= 1 && t.period <= PERIODS.length))
+    && typeof t.completed === "boolean";
+}
+
+/**
+ * 読み込んだ JSON を確認し、使える形に整えて返す。形式が違えば Error を投げる。
+ * @param {*} data - JSON.parse の結果
+ * @returns {{tasks: Task[], memos: Object<string, string>}}
+ * @throws {Error} message は画面にそのまま出せる文言
+ */
+function parseBackup(data) {
+  if (!data || data.format !== BACKUP_FORMAT) {
+    throw new Error("このアプリの書き出しファイルではありません");
+  }
+  if (typeof data.version !== "number" || data.version > BACKUP_VERSION) {
+    throw new Error("新しい版のアプリで書き出したファイルです。ページを再読み込みしてください");
+  }
+  if (!Array.isArray(data.tasks) || !data.tasks.every(isValidTask)) {
+    throw new Error("課題データの形式が正しくありません");
+  }
+  const rawMemos = data.memos ?? {};
+  if (typeof rawMemos !== "object" || Array.isArray(rawMemos)
+      || !Object.values(rawMemos).every(v => typeof v === "string")) {
+    throw new Error("メモデータの形式が正しくありません");
+  }
+  return {
+    tasks: data.tasks.map(t => ({ ...t, period: t.period ?? null })),
+    memos: { ...rawMemos },
+  };
+}
+
+/**
+ * 今のデータを JSON ファイルとしてダウンロードさせる。
+ * @returns {void}
+ */
+function handleExport() {
+  flushPendingMemo();
+  const json = JSON.stringify(buildBackup(), null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${BACKUP_FILE_PREFIX}-${toDateStr(new Date())}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`課題 ${tasks.length}件・メモを書き出しました`);
+}
+
+/**
+ * 読み込み方法の選択待ちのデータ（ダイアログを開いている間だけ入る）。
+ * @type {{tasks: Task[], memos: Object<string, string>}|null}
+ */
+let pendingImport = null;
+
+/**
+ * 今のデータに読み込んだデータを足し合わせる（「追加」モード）。
+ * - 課題：id（文字列として比較）が同じものは読み込んだ側で上書き、それ以外は追加。
+ * - メモ：片方にしかない授業はそのまま。両方にあって内容が違えば、今のメモの後ろに区切り付きで足す
+ *         （読み込んだメモがすでに今のメモに含まれていれば何もしない）。
+ * 引数は変更せず、新しいオブジェクトを返す。
+ * @param {{tasks: Task[], memos: Object<string, string>}} current
+ * @param {{tasks: Task[], memos: Object<string, string>}} incoming
+ * @returns {{tasks: Task[], memos: Object<string, string>, added: number, updated: number}}
+ */
+function mergeBackup(current, incoming) {
+  const byId = new Map(current.tasks.map(t => [String(t.id), t]));
+  let added = 0;
+  let updated = 0;
+  for (const t of incoming.tasks) {
+    const key = String(t.id);
+    if (byId.has(key)) updated++; else added++;
+    byId.set(key, t);
+  }
+
+  const mergedMemos = { ...current.memos };
+  for (const [subject, text] of Object.entries(incoming.memos)) {
+    const mine = mergedMemos[subject];
+    if (!text) continue;
+    if (!mine) {
+      mergedMemos[subject] = text;
+    } else if (!mine.includes(text)) {
+      mergedMemos[subject] = mine + MEMO_MERGE_SEPARATOR + text;
+    }
+  }
+
+  return { tasks: [...byId.values()], memos: mergedMemos, added, updated };
+}
+
+/**
+ * 選ばれたファイルを確認し、読み込み方法（追加 / 置き換え）を選ぶダイアログを開く。
+ * @param {File} file
+ * @returns {Promise<void>}
+ */
+async function handleImportFile(file) {
+  let parsed;
+  try {
+    parsed = parseBackup(JSON.parse(await file.text()));
+  } catch (e) {
+    const message = e instanceof SyntaxError ? "JSON ファイルとして読めませんでした" : e.message;
+    showToast(`読み込めません：${message}`, "error");
+    return;
+  }
+  openImportDialog(parsed);
+}
+
+/**
+ * 読み込み方法の選択ダイアログを開く。
+ * @param {{tasks: Task[], memos: Object<string, string>}} parsed
+ * @returns {void}
+ */
+function openImportDialog(parsed) {
+  pendingImport = parsed;
+  const memoCount = Object.keys(parsed.memos).length;
+  importSummaryEl.textContent =
+    `ファイル：課題 ${parsed.tasks.length}件・メモ ${memoCount}件\n` +
+    `今のデータ：課題 ${tasks.length}件・メモ ${Object.keys(memos).length}件`;
+  importOverlayEl.hidden = false;
+  importMergeBtnEl.focus();
+}
+
+/**
+ * 読み込み方法の選択ダイアログを閉じる（データは変えない）。
+ * @returns {void}
+ */
+function closeImportDialog() {
+  importOverlayEl.hidden = true;
+  pendingImport = null;
+}
+
+/**
+ * 選択待ちのデータを指定の方法で反映して保存する。
+ * @param {'merge'|'replace'} mode
+ * @returns {void}
+ */
+function applyImport(mode) {
+  if (!pendingImport) return;
+  const incoming = pendingImport;
+  closeImportDialog();
+  flushPendingMemo();
+
+  let message;
+  if (mode === "merge") {
+    const result = mergeBackup({ tasks, memos }, incoming);
+    tasks = result.tasks;
+    memos = result.memos;
+    message = `課題 ${result.added}件を追加・${result.updated}件を更新しました`;
+  } else {
+    tasks = incoming.tasks;
+    memos = incoming.memos;
+    message = `課題 ${tasks.length}件・メモ ${Object.keys(memos).length}件に置き換えました`;
+  }
+
+  saveTasks();
+  saveMemos();
+  memoTextareaEl.dataset.subject = ""; // 同じ授業を表示中でもメモ欄を読み込んだ内容に更新する
+  renderCalendar();
+  showToast(message);
+}
+
+/* =====================================================
    Toast 通知
 ===================================================== */
 
@@ -267,6 +850,67 @@ function showToast(message, type = "success") {
   el.textContent = message;
   toastContainerEl.appendChild(el);
   setTimeout(() => el.remove(), TOAST_DURATION_MS + 300);
+}
+
+/**
+ * 「元に戻す」ボタン付きのトーストを表示する。押すと onUndo を1回だけ呼んでトーストを消す。
+ * 表示時間は UNDO_TOAST_DURATION_MS。新しい「元に戻す」トーストが出たら、古いものは消す
+ * （古い操作を後から戻すと、間の操作と食い違うことがあるため）。
+ * @param {string} message
+ * @param {() => void} onUndo
+ * @returns {void}
+ */
+function showUndoToast(message, onUndo) {
+  toastContainerEl.querySelectorAll(".toast-undo").forEach(t => t.remove());
+
+  const el = document.createElement("div");
+  el.classList.add("toast", "toast-success", "toast-undo");
+  el.style.setProperty("--toast-out-delay", `${UNDO_TOAST_DURATION_MS - TOAST_FADE_MS}ms`);
+  el.setAttribute("role", "status");
+
+  const text = document.createElement("span");
+  text.textContent = message;
+  const undoBtn = document.createElement("button");
+  undoBtn.type = "button";
+  undoBtn.classList.add("toast-undo-btn");
+  undoBtn.textContent = "元に戻す";
+  undoBtn.addEventListener("click", () => {
+    el.remove();
+    onUndo();
+  }, { once: true });
+
+  el.append(text, undoBtn);
+  toastContainerEl.appendChild(el);
+  setTimeout(() => el.remove(), UNDO_TOAST_DURATION_MS + TOAST_FADE_MS);
+}
+
+/**
+ * tasks から条件に合う課題を取り除き、元の位置つきで返す（元に戻すときに同じ順へ戻すため）。
+ * @param {(t: Task) => boolean} shouldRemove
+ * @returns {Array<{index: number, task: Task}>} 取り除いた課題（index の昇順）
+ */
+function removeTasksWithPositions(shouldRemove) {
+  const removed = [];
+  tasks.forEach((t, index) => { if (shouldRemove(t)) removed.push({ index, task: t }); });
+  tasks = tasks.filter(t => !shouldRemove(t));
+  return removed;
+}
+
+/**
+ * removeTasksWithPositions で取り除いた課題を元の位置に戻し、保存・再描画する。
+ * 間に追加された課題があっても消さない（位置が末尾を超える分は末尾に足す）。
+ * 同じ id の課題がすでにある場合（読み込みなどで戻っている）は重複させない。
+ * @param {Array<{index: number, task: Task}>} removed
+ * @returns {void}
+ */
+function restoreRemovedTasks(removed) {
+  const existingIds = new Set(tasks.map(t => String(t.id)));
+  removed
+    .filter(({ task }) => !existingIds.has(String(task.id)))
+    .forEach(({ index, task }) => tasks.splice(Math.min(index, tasks.length), 0, task));
+  saveTasks();
+  renderCalendar();
+  showToast("元に戻しました", "success");
 }
 
 /* =====================================================
@@ -302,7 +946,7 @@ function refreshSubjectFilterOptions() {
   subjects.forEach(s => {
     const opt = document.createElement("option");
     opt.value = s;
-    opt.textContent = s;
+    opt.textContent = memos[s] ? s + MEMO_OPTION_MARK : s;
     subjectFilterSelectEl.appendChild(opt);
   });
 
@@ -321,22 +965,39 @@ function refreshSubjectFilterOptions() {
 /**
  * カレンダー上部の曜日ヘッダー行を生成する。
  * 時限列の空白セル + 月〜金の各セル。
+ * 日表示では時限列の空白を置かず、各曜日セルを「曜日タブ」ボタンにする。
  * @param {Date[]} weekDates - 月〜金の Date 配列
  * @param {Date}   today
+ * @param {string} viewMode - VIEW_MODE のいずれか
+ * @param {Task[]} filteredTasks - 絞り込み済みの課題リスト（タブの件数バッジ用）
  * @returns {void}
  */
-function renderCalendarHeader(weekDates, today) {
+function renderCalendarHeader(weekDates, today, viewMode, filteredTasks) {
   calendarHeaderEl.innerHTML = "";
+  const isDayView = viewMode === VIEW_MODE.DAY;
 
-  // 時限列の空白
-  const spacer = document.createElement("div");
-  spacer.classList.add("ch-period-spacer");
-  calendarHeaderEl.appendChild(spacer);
+  if (!isDayView) {
+    // 時限列の空白
+    const spacer = document.createElement("div");
+    spacer.classList.add("ch-period-spacer");
+    calendarHeaderEl.appendChild(spacer);
+  }
 
   weekDates.forEach((date, i) => {
-    const cell = document.createElement("div");
+    const cell = document.createElement(isDayView ? "button" : "div");
     cell.classList.add("ch-day");
     if (isSameDate(date, today)) cell.classList.add("is-today");
+
+    if (isDayView) {
+      cell.type = "button";
+      const isSelected = i === selectedDayIndex;
+      cell.classList.toggle("is-selected", isSelected);
+      cell.setAttribute("aria-pressed", String(isSelected));
+      cell.addEventListener("click", () => {
+        selectedDayIndex = i;
+        renderCalendar();
+      });
+    }
 
     const nameEl = document.createElement("span");
     nameEl.classList.add("ch-day-name");
@@ -348,6 +1009,23 @@ function renderCalendarHeader(weekDates, today) {
 
     cell.appendChild(nameEl);
     cell.appendChild(dateEl);
+
+    if (isDayView) {
+      // その日の未完了課題数をバッジで表示（0件なら出さない）
+      const dateStr = toDateStr(date);
+      const pendingCount = filteredTasks.filter(t => t.deadline === dateStr && !t.completed).length;
+      cell.setAttribute(
+        "aria-label",
+        `${DAY_LABELS[i]}曜 ${date.getDate()}日${pendingCount ? `（未完了 ${pendingCount}件）` : ""}`
+      );
+      if (pendingCount > 0) {
+        const badgeEl = document.createElement("span");
+        badgeEl.classList.add("ch-day-badge");
+        badgeEl.textContent = pendingCount;
+        cell.appendChild(badgeEl);
+      }
+    }
+
     calendarHeaderEl.appendChild(cell);
   });
 }
@@ -357,11 +1035,23 @@ function renderCalendarHeader(weekDates, today) {
 ===================================================== */
 
 /**
+ * 締切日と時限の表示文字列（例: "12/18(金) 3限"）。
+ * @param {Task} taskItem
+ * @returns {string}
+ */
+function formatTaskWhen(taskItem) {
+  const d = parseDateStr(taskItem.deadline);
+  const dateLabel = `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAY_CHARS[d.getDay()]})`;
+  return taskItem.period ? `${dateLabel} ${taskItem.period}限` : dateLabel;
+}
+
+/**
  * 1件の課題カード DOM を組み立てる。
  * @param {Task} taskItem
+ * @param {{showWhen?: boolean}} [options] - showWhen: 締切日・時限も表示する（一覧用）
  * @returns {HTMLElement}
  */
-function buildTaskCard(taskItem) {
+function buildTaskCard(taskItem, options = {}) {
   const card = document.createElement("div");
   card.classList.add("task-card");
 
@@ -414,6 +1104,12 @@ function buildTaskCard(taskItem) {
 
   card.appendChild(subjectEl);
   card.appendChild(taskEl);
+  if (options.showWhen) {
+    const whenEl = document.createElement("p");
+    whenEl.classList.add("task-card-when");
+    whenEl.textContent = formatTaskWhen(taskItem);
+    card.appendChild(whenEl);
+  }
   card.appendChild(actions);
 
   return card;
@@ -424,7 +1120,9 @@ function buildTaskCard(taskItem) {
  * グリッドは [時限ラベル] [月セル][火セル]...[金セル] の繰り返し。
  * 「時限なし」の課題は最下行（PERIOD_UNSET）にまとめる。
  *
- * @param {Date[]} weekDates - 月〜金の Date 配列
+ * 日表示では選択中の曜日の列だけを描画する（時限ラベル + 1列）。
+ *
+ * @param {Date[]} weekDates - 月〜金の Date 配列（日表示なら選択日のみ）
  * @param {Date}   today
  * @param {Task[]} filteredTasks - 絞り込み済みの課題リスト
  * @returns {void}
@@ -483,6 +1181,138 @@ function renderCalendarGrid(weekDates, today, filteredTasks) {
 }
 
 /* =====================================================
+   描画 ── 課題一覧（締切順）
+===================================================== */
+
+/**
+ * 課題が一覧のどのグループに入るかを返す。
+ * @param {Task} taskItem
+ * @returns {string} LIST_GROUPS の id
+ */
+function getListGroupId(taskItem) {
+  if (taskItem.completed) return "done";
+  const urgency = getUrgency(taskItem);
+  if (urgency === "overdue") return "overdue";
+  if (urgency === "soon") return "soon";
+  return "later";
+}
+
+/**
+ * 締切日 → 時限（未設定は最後）の順に比べる。
+ * @param {Task} a
+ * @param {Task} b
+ * @returns {number}
+ */
+function compareByDeadline(a, b) {
+  if (a.deadline !== b.deadline) return a.deadline < b.deadline ? -1 : 1;
+  const pa = a.period || PERIODS.length + 1;
+  const pb = b.period || PERIODS.length + 1;
+  return pa - pb;
+}
+
+/**
+ * 絞り込み済みの全課題を、グループ（期限切れ／今日・明日／これから／完了）ごとに締切順で描画する。
+ * @param {Task[]} filteredTasks
+ * @returns {void}
+ */
+function renderTaskList(filteredTasks) {
+  taskListEl.innerHTML = "";
+
+  if (filteredTasks.length === 0) {
+    const empty = document.createElement("p");
+    empty.classList.add("empty-hint");
+    empty.textContent = "課題はありません。右下の ＋ から追加してください。";
+    taskListEl.appendChild(empty);
+    return;
+  }
+
+  const sorted = [...filteredTasks].sort(compareByDeadline);
+  LIST_GROUPS.forEach(group => {
+    const items = sorted.filter(t => getListGroupId(t) === group.id);
+    if (items.length === 0) return;
+    // 完了は新しい順の方が見やすい
+    if (group.id === "done") items.reverse();
+
+    const section = document.createElement("section");
+    section.classList.add("task-list-group", `task-list-group--${group.id}`);
+
+    const isCollapsed = listGroupCollapseOverrides.has(group.id)
+      ? listGroupCollapseOverrides.get(group.id)
+      : isListGroupCollapsedByDefault(group.id, items.length);
+    const bodyId = `task-list-body-${group.id}`;
+
+    // 見出しはボタンにして、押すとグループを開閉する
+    const heading = document.createElement("h2");
+    heading.classList.add("task-list-heading");
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.classList.add("task-list-toggle");
+    toggleBtn.dataset.groupId = group.id;
+    toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+    toggleBtn.setAttribute("aria-controls", bodyId);
+    toggleBtn.textContent = `${group.label}（${items.length}）`;
+    heading.appendChild(toggleBtn);
+
+    // 「完了」グループには、古い完了済みをまとめて削除するボタンを付ける（対象があるときだけ）
+    if (group.id === "done") {
+      const oldDoneCount = items.filter(isOldCompletedTask).length;
+      if (oldDoneCount > 0) {
+        const purgeBtn = document.createElement("button");
+        purgeBtn.type = "button";
+        purgeBtn.classList.add("task-list-purge");
+        purgeBtn.textContent = `古い完了を削除（${oldDoneCount}）`;
+        purgeBtn.title = `締切から${OLD_DONE_THRESHOLD_DAYS}日以上たった完了済みの課題を削除します`;
+        heading.appendChild(purgeBtn);
+      }
+    }
+    section.appendChild(heading);
+
+    const body = document.createElement("div");
+    body.id = bodyId;
+    body.classList.add("task-list-body");
+    body.hidden = isCollapsed;
+    items.forEach(t => body.appendChild(buildTaskCard(t, { showWhen: true })));
+    section.appendChild(body);
+
+    taskListEl.appendChild(section);
+  });
+}
+
+/**
+ * ユーザーがまだ開閉していないグループを、最初から折りたたむかどうか。
+ * 完了済みが多いと一覧が長くなるので、「完了」だけ件数が多いときに畳む。
+ * @param {string} groupId - LIST_GROUPS の id
+ * @param {number} itemCount - そのグループの件数
+ * @returns {boolean}
+ */
+function isListGroupCollapsedByDefault(groupId, itemCount) {
+  return groupId === "done" && itemCount > DONE_GROUP_AUTO_COLLAPSE_COUNT;
+}
+
+/**
+ * 一覧のグループ見出しが押されたら、そのグループを開閉する。
+ * 一覧はたびたび作り直されるので、親の taskListEl でまとめて受け取る（イベント委譲）。
+ * @param {MouseEvent} event
+ * @returns {void}
+ */
+function handleListGroupToggle(event) {
+  if (event.target.closest(".task-list-purge")) {
+    handlePurgeOldCompleted();
+    return;
+  }
+  const toggleBtn = event.target.closest(".task-list-toggle");
+  if (!toggleBtn) return;
+  const groupId = toggleBtn.dataset.groupId;
+  const body = document.getElementById(toggleBtn.getAttribute("aria-controls"));
+  const willCollapse = toggleBtn.getAttribute("aria-expanded") === "true";
+
+  listGroupCollapseOverrides.set(groupId, willCollapse);
+
+  toggleBtn.setAttribute("aria-expanded", String(!willCollapse));
+  if (body) body.hidden = willCollapse;
+}
+
+/* =====================================================
    描画 ── エントリーポイント
 ===================================================== */
 
@@ -496,28 +1326,43 @@ function renderCalendar() {
   const today     = getToday();
   const weekDates = DAY_LABELS.map((_, i) => addDays(currentWeekStart, i));
 
+  // タブ名に急ぎの件数
+  updateDocumentTitle();
+
   // 週ラベル更新
   weekRangeLabelEl.textContent = formatWeekRangeLabel(weekDates[0], weekDates[4]);
 
   // 授業名セレクト更新
   refreshSubjectFilterOptions();
 
+  // 授業メモ（授業で絞り込んでいるときだけ）
+  renderMemoPanel();
+
+  // 表示モード（スマホ幅のみ日表示あり）
+  const viewMode = getEffectiveViewMode();
+  syncViewModeUI(viewMode);
+
   // 絞り込み適用
   const filtered = applyFilters(tasks);
+
+  // 一覧モード：週に関係なく全件を締切順で表示して終わり
+  if (viewMode === VIEW_MODE.LIST) {
+    emptyHintEl.hidden = true;
+    renderTaskList(filtered);
+    return;
+  }
 
   // 空状態ヒント
   // ── この週に該当課題があるかどうかを判定 ──
   const weekDateStrs = new Set(weekDates.map(d => toDateStr(d)));
   const hasTasksThisWeek = filtered.some(t => weekDateStrs.has(t.deadline));
-  emptyHintEl.hidden = hasTasksThisWeek || filtered.length === 0
-    ? filtered.length !== 0   // 課題自体あるが今週に課題なし → hint 表示
-    : true;
-  // 課題が0件のときも表示
-  if (filtered.length === 0) emptyHintEl.hidden = false;
+  // この週に表示する課題が1件もなければヒントを出す（他の週に課題があっても出す）
+  emptyHintEl.hidden = hasTasksThisWeek;
 
   // ヘッダー & グリッド描画
-  renderCalendarHeader(weekDates, today);
-  renderCalendarGrid(weekDates, today, filtered);
+  renderCalendarHeader(weekDates, today, viewMode, filtered);
+  const gridDates = viewMode === VIEW_MODE.DAY ? [weekDates[selectedDayIndex]] : weekDates;
+  renderCalendarGrid(gridDates, today, filtered);
 }
 
 /* =====================================================
@@ -542,10 +1387,39 @@ function handleToggleComplete(taskItem) {
  * @returns {void}
  */
 function handleDeleteTask(taskItem) {
-  tasks = tasks.filter(t => t.id !== taskItem.id);
+  const removed = removeTasksWithPositions(t => t.id === taskItem.id);
   saveTasks();
   renderCalendar();
-  showToast("課題を削除しました", "success");
+  showUndoToast("課題を削除しました", () => restoreRemovedTasks(removed));
+}
+
+/**
+ * 完了済みで、締切から OLD_DONE_THRESHOLD_DAYS 日以上たった課題かどうか。
+ * @param {Task} taskItem
+ * @returns {boolean}
+ */
+function isOldCompletedTask(taskItem) {
+  if (!taskItem.completed) return false;
+  const thresholdDate = addDays(getToday(), -OLD_DONE_THRESHOLD_DAYS);
+  return parseDateStr(taskItem.deadline) <= thresholdDate;
+}
+
+/**
+ * 一覧に表示中（絞り込み済み）の「古い完了」課題を、確認のうえまとめて削除する。
+ * 授業で絞り込んでいるときは、その授業の分だけが対象になる。
+ * @returns {void}
+ */
+function handlePurgeOldCompleted() {
+  const targetIds = new Set(applyFilters(tasks).filter(isOldCompletedTask).map(t => t.id));
+  if (targetIds.size === 0) return;
+
+  const message = `締切から${OLD_DONE_THRESHOLD_DAYS}日以上たった完了済みの課題 ${targetIds.size} 件を削除します。\nよろしいですか？（削除直後なら「元に戻す」で戻せます）`;
+  if (!window.confirm(message)) return;
+
+  const removed = removeTasksWithPositions(t => targetIds.has(t.id));
+  saveTasks();
+  renderCalendar();
+  showUndoToast(`${removed.length} 件の古い完了を削除しました`, () => restoreRemovedTasks(removed));
 }
 
 /* =====================================================
@@ -617,10 +1491,20 @@ function handleSubmitTaskForm() {
     // 既存課題の更新
     const target = tasks.find(t => t.id === editingTaskId);
     if (target) {
+      const oldSubject = target.subject;
       target.subject  = subject;
       target.task     = task;
       target.period   = period;
       target.deadline = deadline;
+
+      // 授業名を変えたら：メモを引き継ぎ、旧授業で絞り込み中なら新しい授業名に追従する
+      if (oldSubject !== subject) {
+        flushPendingMemo();
+        carryOverMemo(oldSubject, subject);
+        if (filterSubject === oldSubject && !tasks.some(t => t.subject === oldSubject)) {
+          filterSubject = subject;
+        }
+      }
     }
     showToast("課題を更新しました", "success");
   } else {
@@ -641,7 +1525,11 @@ function handleSubmitTaskForm() {
   saveTasks();
 
   // 追加・編集した課題の週へ自動移動
-  currentWeekStart = getMonday(parseDateStr(deadline));
+  const deadlineDate = parseDateStr(deadline);
+  currentWeekStart = getMonday(deadlineDate);
+  // 日表示でもその課題が見えるよう、締切の曜日を選択する（土日なら金曜）
+  const weekdayIndex = (deadlineDate.getDay() + 6) % 7; // 月=0 … 日=6
+  selectedDayIndex = Math.min(weekdayIndex, DAY_LABELS.length - 1);
   renderCalendar();
   closeModal();
 }
@@ -661,8 +1549,41 @@ nextWeekBtnEl.addEventListener("click", () => {
 });
 todayBtnEl.addEventListener("click", () => {
   currentWeekStart = getMonday(new Date());
+  selectedDayIndex = getDefaultDayIndex(currentWeekStart);
   renderCalendar();
 });
+
+// 表示切替（日表示 / 週表示）
+viewDayBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.DAY));
+viewWeekBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.WEEK));
+viewListBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.LIST));
+
+// 一覧のグループ見出しで開閉
+taskListEl.addEventListener("click", handleListGroupToggle);
+
+// 画面幅がスマホ⇔PC をまたいだら描画し直す（端末の回転・ウィンドウ幅変更）
+narrowScreenQuery.addEventListener("change", renderCalendar);
+
+// 日表示：グリッドを左右にスワイプして前後の曜日へ
+/** @type {{x: number, y: number}|null} スワイプ開始位置 */
+let swipeStart = null;
+calendarGridEl.addEventListener("touchstart", e => {
+  if (getEffectiveViewMode() !== VIEW_MODE.DAY || e.touches.length !== 1) {
+    swipeStart = null;
+    return;
+  }
+  swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+calendarGridEl.addEventListener("touchend", e => {
+  if (!swipeStart) return;
+  const dx = e.changedTouches[0].clientX - swipeStart.x;
+  const dy = e.changedTouches[0].clientY - swipeStart.y;
+  swipeStart = null;
+  if (Math.abs(dx) < SWIPE_MIN_DISTANCE_PX) return;
+  if (Math.abs(dx) < Math.abs(dy) * SWIPE_DIRECTION_RATIO) return;
+  // 左へスワイプ = 次の日、右へスワイプ = 前の日
+  moveSelectedDay(dx < 0 ? 1 : -1);
+}, { passive: true });
 
 // FAB / モーダル
 fabAddBtnEl.addEventListener("click", openAddModal);
@@ -691,8 +1612,38 @@ filterIncompleteBtnEl.addEventListener("click", () => {
   renderCalendar();
 });
 subjectFilterSelectEl.addEventListener("change", e => {
+  flushPendingMemo();
   filterSubject = e.target.value;
   renderCalendar();
+});
+
+// 授業メモ
+memoTextareaEl.addEventListener("input", handleMemoInput);
+memoTextareaEl.addEventListener("blur", flushPendingMemo);
+window.addEventListener("pagehide", flushPendingMemo);
+
+// 開きっぱなしで日付が変わっても、画面に戻ったときに色分け・タブ名を今日基準で描き直す
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") renderCalendar();
+});
+
+// データの書き出し・読み込み
+exportBtnEl.addEventListener("click", handleExport);
+importBtnEl.addEventListener("click", () => importFileInputEl.click());
+importFileInputEl.addEventListener("change", () => {
+  const file = importFileInputEl.files[0];
+  importFileInputEl.value = ""; // 同じファイルを続けて選べるように
+  if (file) handleImportFile(file);
+});
+importMergeBtnEl.addEventListener("click", () => applyImport("merge"));
+importReplaceBtnEl.addEventListener("click", () => applyImport("replace"));
+importCancelBtnEl.addEventListener("click", closeImportDialog);
+importCloseBtnEl.addEventListener("click", closeImportDialog);
+importOverlayEl.addEventListener("click", (e) => {
+  if (e.target === importOverlayEl) closeImportDialog();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !importOverlayEl.hidden) closeImportDialog();
 });
 
 /* =====================================================
@@ -700,4 +1651,6 @@ subjectFilterSelectEl.addEventListener("change", e => {
 ===================================================== */
 
 loadTasks();
+loadMemos();
+loadViewMode();
 renderCalendar();
