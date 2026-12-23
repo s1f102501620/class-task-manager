@@ -73,6 +73,9 @@ const LIST_GROUPS = Object.freeze([
   { id: "done",    label: "完了" },
 ]);
 
+/** 「完了」グループがこの件数を超えたら、一覧で最初から折りたたんでおく */
+const DONE_GROUP_AUTO_COLLAPSE_COUNT = 10;
+
 /** 曜日の1文字表記（Date.getDay() の順） */
 const WEEKDAY_CHARS = "日月火水木金土";
 
@@ -163,11 +166,12 @@ let preferredViewMode = VIEW_MODE.DAY;
 let selectedDayIndex = getDefaultDayIndex(currentWeekStart);
 
 /**
- * 一覧表示で折りたたんでいるグループの id（LIST_GROUPS の id）。
- * 再描画しても保たれるが、保存はしない（リロードで全部開いた状態に戻る）。
- * @type {Set<string>}
+ * 一覧表示でユーザーが開閉したグループの状態（キー: LIST_GROUPS の id、値: true = 折りたたみ）。
+ * 再描画しても保たれるが、保存はしない（リロードで初期状態に戻る）。
+ * ユーザーが触っていないグループは isListGroupCollapsedByDefault() に従う。
+ * @type {Map<string, boolean>}
  */
-const collapsedListGroups = new Set();
+const listGroupCollapseOverrides = new Map();
 
 /* =====================================================
    DOM 参照
@@ -1162,7 +1166,9 @@ function renderTaskList(filteredTasks) {
     const section = document.createElement("section");
     section.classList.add("task-list-group", `task-list-group--${group.id}`);
 
-    const isCollapsed = collapsedListGroups.has(group.id);
+    const isCollapsed = listGroupCollapseOverrides.has(group.id)
+      ? listGroupCollapseOverrides.get(group.id)
+      : isListGroupCollapsedByDefault(group.id, items.length);
     const bodyId = `task-list-body-${group.id}`;
 
     // 見出しはボタンにして、押すとグループを開閉する
@@ -1190,6 +1196,17 @@ function renderTaskList(filteredTasks) {
 }
 
 /**
+ * ユーザーがまだ開閉していないグループを、最初から折りたたむかどうか。
+ * 完了済みが多いと一覧が長くなるので、「完了」だけ件数が多いときに畳む。
+ * @param {string} groupId - LIST_GROUPS の id
+ * @param {number} itemCount - そのグループの件数
+ * @returns {boolean}
+ */
+function isListGroupCollapsedByDefault(groupId, itemCount) {
+  return groupId === "done" && itemCount > DONE_GROUP_AUTO_COLLAPSE_COUNT;
+}
+
+/**
  * 一覧のグループ見出しが押されたら、そのグループを開閉する。
  * 一覧はたびたび作り直されるので、親の taskListEl でまとめて受け取る（イベント委譲）。
  * @param {MouseEvent} event
@@ -1200,10 +1217,9 @@ function handleListGroupToggle(event) {
   if (!toggleBtn) return;
   const groupId = toggleBtn.dataset.groupId;
   const body = document.getElementById(toggleBtn.getAttribute("aria-controls"));
-  const willCollapse = !collapsedListGroups.has(groupId);
+  const willCollapse = toggleBtn.getAttribute("aria-expanded") === "true";
 
-  if (willCollapse) collapsedListGroups.add(groupId);
-  else collapsedListGroups.delete(groupId);
+  listGroupCollapseOverrides.set(groupId, willCollapse);
 
   toggleBtn.setAttribute("aria-expanded", String(!willCollapse));
   if (body) body.hidden = willCollapse;
