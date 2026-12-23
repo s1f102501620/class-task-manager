@@ -162,6 +162,13 @@ let preferredViewMode = VIEW_MODE.DAY;
 /** 日表示で選択中の曜日インデックス（0 = 月 〜 4 = 金） */
 let selectedDayIndex = getDefaultDayIndex(currentWeekStart);
 
+/**
+ * 一覧表示で折りたたんでいるグループの id（LIST_GROUPS の id）。
+ * 再描画しても保たれるが、保存はしない（リロードで全部開いた状態に戻る）。
+ * @type {Set<string>}
+ */
+const collapsedListGroups = new Set();
+
 /* =====================================================
    DOM 参照
 ===================================================== */
@@ -1155,14 +1162,51 @@ function renderTaskList(filteredTasks) {
     const section = document.createElement("section");
     section.classList.add("task-list-group", `task-list-group--${group.id}`);
 
+    const isCollapsed = collapsedListGroups.has(group.id);
+    const bodyId = `task-list-body-${group.id}`;
+
+    // 見出しはボタンにして、押すとグループを開閉する
     const heading = document.createElement("h2");
     heading.classList.add("task-list-heading");
-    heading.textContent = `${group.label}（${items.length}）`;
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.classList.add("task-list-toggle");
+    toggleBtn.dataset.groupId = group.id;
+    toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+    toggleBtn.setAttribute("aria-controls", bodyId);
+    toggleBtn.textContent = `${group.label}（${items.length}）`;
+    heading.appendChild(toggleBtn);
     section.appendChild(heading);
 
-    items.forEach(t => section.appendChild(buildTaskCard(t, { showWhen: true })));
+    const body = document.createElement("div");
+    body.id = bodyId;
+    body.classList.add("task-list-body");
+    body.hidden = isCollapsed;
+    items.forEach(t => body.appendChild(buildTaskCard(t, { showWhen: true })));
+    section.appendChild(body);
+
     taskListEl.appendChild(section);
   });
+}
+
+/**
+ * 一覧のグループ見出しが押されたら、そのグループを開閉する。
+ * 一覧はたびたび作り直されるので、親の taskListEl でまとめて受け取る（イベント委譲）。
+ * @param {MouseEvent} event
+ * @returns {void}
+ */
+function handleListGroupToggle(event) {
+  const toggleBtn = event.target.closest(".task-list-toggle");
+  if (!toggleBtn) return;
+  const groupId = toggleBtn.dataset.groupId;
+  const body = document.getElementById(toggleBtn.getAttribute("aria-controls"));
+  const willCollapse = !collapsedListGroups.has(groupId);
+
+  if (willCollapse) collapsedListGroups.add(groupId);
+  else collapsedListGroups.delete(groupId);
+
+  toggleBtn.setAttribute("aria-expanded", String(!willCollapse));
+  if (body) body.hidden = willCollapse;
 }
 
 /* =====================================================
@@ -1381,6 +1425,9 @@ todayBtnEl.addEventListener("click", () => {
 viewDayBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.DAY));
 viewWeekBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.WEEK));
 viewListBtnEl.addEventListener("click", () => setViewMode(VIEW_MODE.LIST));
+
+// 一覧のグループ見出しで開閉
+taskListEl.addEventListener("click", handleListGroupToggle);
 
 // 画面幅がスマホ⇔PC をまたいだら描画し直す（端末の回転・ウィンドウ幅変更）
 narrowScreenQuery.addEventListener("change", renderCalendar);
