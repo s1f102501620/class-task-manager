@@ -207,7 +207,7 @@ body {
   color: var(--text);
 }
 
-/* 検索欄：バーの最後に全幅で置く */
+/* 検索欄：バーの最後に全幅で置く（768px 以上では同じ行に並べる。下の PC 用メディアクエリ参照） */
 .task-search {
   flex-basis: 100%;
   min-width: 0;
@@ -980,6 +980,11 @@ body {
 
   .period-time { font-size: 10px; }
   .period-num  { font-size: 15px; }
+
+  /* 絞り込み：PC 幅では検索欄を授業セレクトと同じ行に並べ、縦の場所を節約する
+     （タブ｜授業セレクト｜検索欄。検索欄のほうを少し広めに） */
+  .subject-filter { flex: 1 1 160px; }
+  .task-search    { flex: 1.4 1 200px; }
 }
 
 /* =====================================================
