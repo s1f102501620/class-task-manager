@@ -53,6 +53,9 @@ const UNDO_TOAST_DURATION_MS = 5000;
 /** 検索キーワードの区切り（半角・全角の空白） */
 const SEARCH_TERM_SEPARATOR = /[\s\u3000]+/;
 
+/** 検索欄にフォーカスを移すショートカットキー（PC 向け。GitHub などと同じ「/」） */
+const SEARCH_SHORTCUT_KEY = "/";
+
 /** 読み込み（追加・置き換え）の「元に戻す」トーストの表示時間（ミリ秒）。影響が大きいので少し長め */
 const IMPORT_UNDO_TOAST_DURATION_MS = 8000;
 
@@ -1000,6 +1003,34 @@ function handleSearchKeydown(e) {
 }
 
 /**
+ * キー入力が文字入力欄（input / textarea / select / contenteditable）に向いているか。
+ * @param {EventTarget|null} target
+ * @returns {boolean}
+ */
+function isTypingTarget(target) {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
+
+/**
+ * ページのどこかで「/」を押したら検索欄にフォーカスし、中の文字を選択する（PC 向けショートカット）。
+ * 入力欄に文字を打っているとき・モーダル（課題の追加・編集／読み込み）が開いているとき・
+ * 修飾キー（Ctrl / Cmd / Alt）付き・日本語変換中は何もしない。
+ * @param {KeyboardEvent} e
+ * @returns {void}
+ */
+function handleSearchShortcut(e) {
+  if (e.key !== SEARCH_SHORTCUT_KEY || e.isComposing) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (isTypingTarget(e.target)) return;
+  if (!modalOverlayEl.hidden || !importOverlayEl.hidden) return;
+  e.preventDefault(); // 「/」が検索欄に入力されないように
+  searchInputEl.focus();
+  searchInputEl.select();
+}
+
+/**
  * 検索欄の文字列を、比較用のキーワード配列にする（全角空白も区切りとして扱い、小文字にそろえる）。
  * @returns {string[]} キーワードがなければ空配列
  */
@@ -1728,6 +1759,7 @@ searchInputEl.addEventListener("input", e => {
   renderCalendar();
 });
 searchInputEl.addEventListener("keydown", handleSearchKeydown);
+document.addEventListener("keydown", handleSearchShortcut);
 
 // 授業メモ
 memoTextareaEl.addEventListener("input", handleMemoInput);
