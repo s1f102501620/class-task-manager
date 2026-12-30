@@ -39,6 +39,8 @@
       <select id="subjectFilterSelect" class="subject-filter">
         <option value="">すべての授業</option>
       </select>
+      <label class="sr-only" for="searchInput">課題名・授業名で検索</label>
+      <input id="searchInput" class="task-search" type="search" placeholder="🔍 課題名・授業名で検索" autocomplete="off" enterkeyhint="search" />
     </div>
 
     <!-- 授業メモ（授業名で絞り込んだときだけ表示。入力すると自動保存） -->
@@ -68,7 +70,8 @@
 
     <!-- 空状態メッセージ -->
     <p id="emptyHint" class="empty-hint" hidden>
-      この週に課題はありません。右下の <strong>＋</strong> から追加してください。
+      <span id="emptyHintDefault">この週に課題はありません。右下の <strong>＋</strong> から追加してください。</span>
+      <span id="emptyHintSearch" hidden>この週に検索に一致する課題はありません。「一覧」にすると全期間から探せます。</span>
     </p>
 
     <!-- カレンダー本体 -->

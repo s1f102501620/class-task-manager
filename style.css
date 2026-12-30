@@ -207,6 +207,20 @@ body {
   color: var(--text);
 }
 
+/* 検索欄：バーの最後に全幅で置く */
+.task-search {
+  flex-basis: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+.task-search:focus { outline: none; border-color: var(--accent); }
+
 /* =====================================================
    表示切替（日表示 / 週表示 / 一覧）
    「日表示」ボタンは PC 幅では非表示。スマホ幅のメディアクエリで表示する。
@@ -992,6 +1006,7 @@ body {
   .filter-tabs { flex: 1; }
   .filter-tab { flex: 1; }
   .subject-filter { flex-basis: 100%; font-size: 16px; /* iOS ズーム防止 */ }
+  .task-search { font-size: 16px; /* iOS ズーム防止 */ }
 
   :root {
     --period-w: 38px;

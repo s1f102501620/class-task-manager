@@ -50,6 +50,9 @@ const TOAST_DURATION_MS = 2000;
 /** 「元に戻す」付きトーストの表示時間（ミリ秒）。押す余裕を持たせるため通常より長め */
 const UNDO_TOAST_DURATION_MS = 5000;
 
+/** 検索キーワードの区切り（半角・全角の空白） */
+const SEARCH_TERM_SEPARATOR = /[\s\u3000]+/;
+
 /** 読み込み（追加・置き換え）の「元に戻す」トーストの表示時間（ミリ秒）。影響が大きいので少し長め */
 const IMPORT_UNDO_TOAST_DURATION_MS = 8000;
 
@@ -155,6 +158,9 @@ let filterStatus = "all";
 /** 授業名絞り込み（空文字 = 絞り込みなし） */
 let filterSubject = "";
 
+/** 検索キーワード（空白区切り。空 = 絞り込みなし）。保存しない */
+let searchQuery = "";
+
 /**
  * スマホ幅でユーザーが選んだ表示モード。
  * PC 幅では常に週表示になる（getEffectiveViewMode を参照）。
@@ -212,6 +218,9 @@ const modalCloseBtnEl      = document.getElementById("modalCloseBtn");
 const filterAllBtnEl       = document.getElementById("filterAllBtn");
 const filterIncompleteBtnEl= document.getElementById("filterIncompleteBtn");
 const subjectFilterSelectEl= document.getElementById("subjectFilterSelect");
+const searchInputEl        = document.getElementById("searchInput");
+const emptyHintDefaultEl   = document.getElementById("emptyHintDefault");
+const emptyHintSearchEl    = document.getElementById("emptyHintSearch");
 
 const toastContainerEl     = document.getElementById("toastContainer");
 
@@ -962,11 +971,44 @@ function restoreRemovedTasks(removed) {
  * @returns {Task[]}
  */
 function applyFilters(list) {
+  const terms = getSearchTerms();
   return list.filter(t => {
     if (filterStatus === "incomplete" && t.completed) return false;
     if (filterSubject && t.subject !== filterSubject) return false;
+    if (terms.length > 0 && !matchesSearch(t, terms)) return false;
     return true;
   });
+}
+
+/**
+ * 検索欄の文字列を、比較用のキーワード配列にする（全角空白も区切りとして扱い、小文字にそろえる）。
+ * @returns {string[]} キーワードがなければ空配列
+ */
+function getSearchTerms() {
+  return searchQuery
+    .split(SEARCH_TERM_SEPARATOR)
+    .map(w => normalizeForSearch(w))
+    .filter(Boolean);
+}
+
+/**
+ * 検索用に文字列をそろえる（全角英数→半角、小文字化）。
+ * @param {string} text
+ * @returns {string}
+ */
+function normalizeForSearch(text) {
+  return String(text).normalize("NFKC").toLowerCase();
+}
+
+/**
+ * 課題が検索キーワードをすべて含むか（課題名・授業名が対象の AND 検索）。
+ * @param {Task} taskItem
+ * @param {string[]} terms - getSearchTerms() の結果
+ * @returns {boolean}
+ */
+function matchesSearch(taskItem, terms) {
+  const haystack = normalizeForSearch(`${taskItem.task} ${taskItem.subject}`);
+  return terms.every(term => haystack.includes(term));
 }
 
 /**
@@ -1260,7 +1302,9 @@ function renderTaskList(filteredTasks) {
   if (filteredTasks.length === 0) {
     const empty = document.createElement("p");
     empty.classList.add("empty-hint");
-    empty.textContent = "課題はありません。右下の ＋ から追加してください。";
+    empty.textContent = getSearchTerms().length > 0
+      ? "検索に一致する課題はありません。"
+      : "課題はありません。右下の ＋ から追加してください。";
     taskListEl.appendChild(empty);
     return;
   }
@@ -1397,6 +1441,9 @@ function renderCalendar() {
   const hasTasksThisWeek = filtered.some(t => weekDateStrs.has(t.deadline));
   // この週に表示する課題が1件もなければヒントを出す（他の週に課題があっても出す）
   emptyHintEl.hidden = hasTasksThisWeek;
+  const isSearching = getSearchTerms().length > 0;
+  emptyHintDefaultEl.hidden = isSearching;
+  emptyHintSearchEl.hidden = !isSearching;
 
   // ヘッダー & グリッド描画
   renderCalendarHeader(weekDates, today, viewMode, filtered);
@@ -1653,6 +1700,12 @@ filterIncompleteBtnEl.addEventListener("click", () => {
 subjectFilterSelectEl.addEventListener("change", e => {
   flushPendingMemo();
   filterSubject = e.target.value;
+  renderCalendar();
+});
+
+// 検索（入力のたびに絞り込む。件数が少ないのでその場で描き直して問題ない）
+searchInputEl.addEventListener("input", e => {
+  searchQuery = e.target.value;
   renderCalendar();
 });
 
