@@ -981,6 +981,25 @@ function applyFilters(list) {
 }
 
 /**
+ * 検索欄で Esc を押したとき：文字があれば消して絞り込みを解除、空ならフォーカスを外す。
+ * `type="search"` の標準のクリア動作がないブラウザ（iOS の外付けキーボードなど）でも同じ動きにする。
+ * 日本語入力の変換中（isComposing）の Esc は変換の取り消しなので何もしない。
+ * @param {KeyboardEvent} e
+ * @returns {void}
+ */
+function handleSearchKeydown(e) {
+  if (e.key !== "Escape" || e.isComposing) return;
+  e.preventDefault();
+  if (searchInputEl.value === "") {
+    searchInputEl.blur();
+    return;
+  }
+  searchInputEl.value = "";
+  searchQuery = "";
+  renderCalendar();
+}
+
+/**
  * 検索欄の文字列を、比較用のキーワード配列にする（全角空白も区切りとして扱い、小文字にそろえる）。
  * @returns {string[]} キーワードがなければ空配列
  */
@@ -1708,6 +1727,7 @@ searchInputEl.addEventListener("input", e => {
   searchQuery = e.target.value;
   renderCalendar();
 });
+searchInputEl.addEventListener("keydown", handleSearchKeydown);
 
 // 授業メモ
 memoTextareaEl.addEventListener("input", handleMemoInput);
