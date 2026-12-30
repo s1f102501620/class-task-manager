@@ -50,6 +50,9 @@ const TOAST_DURATION_MS = 2000;
 /** 「元に戻す」付きトーストの表示時間（ミリ秒）。押す余裕を持たせるため通常より長め */
 const UNDO_TOAST_DURATION_MS = 5000;
 
+/** 読み込み（追加・置き換え）の「元に戻す」トーストの表示時間（ミリ秒）。影響が大きいので少し長め */
+const IMPORT_UNDO_TOAST_DURATION_MS = 8000;
+
 /** トーストが消えるアニメーションの長さ（ミリ秒）。style.css の toast-out と合わせる */
 const TOAST_FADE_MS = 200;
 
@@ -815,6 +818,9 @@ function applyImport(mode) {
   closeImportDialog();
   flushPendingMemo();
 
+  // 「元に戻す」用に、反映前の課題とメモを丸ごと控えておく（配列・オブジェクトは複製）
+  const snapshot = takeDataSnapshot();
+
   let message;
   if (mode === "merge") {
     const result = mergeBackup({ tasks, memos }, incoming);
@@ -831,7 +837,39 @@ function applyImport(mode) {
   saveMemos();
   memoTextareaEl.dataset.subject = ""; // 同じ授業を表示中でもメモ欄を読み込んだ内容に更新する
   renderCalendar();
-  showToast(message);
+  showUndoToast(message, () => restoreDataSnapshot(snapshot), IMPORT_UNDO_TOAST_DURATION_MS);
+}
+
+/**
+ * 課題とメモの現在の状態を複製して返す（読み込みの「元に戻す」用）。
+ * @returns {{tasks: Task[], memos: Object<string, string>}}
+ */
+function takeDataSnapshot() {
+  return {
+    tasks: tasks.map(t => ({ ...t })),
+    memos: { ...memos },
+  };
+}
+
+/**
+ * takeDataSnapshot で控えた状態に課題とメモを戻し、保存・再描画する。
+ * 読み込み後に行った変更（入力中のメモを含む）も、控えた時点の状態に戻る。
+ * @param {{tasks: Task[], memos: Object<string, string>}} snapshot
+ * @returns {void}
+ */
+function restoreDataSnapshot(snapshot) {
+  // 保存待ちのメモがあると、戻した直後に上書き保存されてしまうので破棄する
+  if (memoSaveTimerId !== null) {
+    clearTimeout(memoSaveTimerId);
+    memoSaveTimerId = null;
+  }
+  tasks = snapshot.tasks;
+  memos = snapshot.memos;
+  saveTasks();
+  saveMemos();
+  memoTextareaEl.dataset.subject = ""; // メモ欄を戻した内容で読み込み直す
+  renderCalendar();
+  showToast("読み込み前に戻しました", "success");
 }
 
 /* =====================================================
@@ -854,18 +892,19 @@ function showToast(message, type = "success") {
 
 /**
  * 「元に戻す」ボタン付きのトーストを表示する。押すと onUndo を1回だけ呼んでトーストを消す。
- * 表示時間は UNDO_TOAST_DURATION_MS。新しい「元に戻す」トーストが出たら、古いものは消す
+ * 表示時間は既定で UNDO_TOAST_DURATION_MS。新しい「元に戻す」トーストが出たら、古いものは消す
  * （古い操作を後から戻すと、間の操作と食い違うことがあるため）。
  * @param {string} message
  * @param {() => void} onUndo
+ * @param {number} [durationMs=UNDO_TOAST_DURATION_MS] - 表示時間（ミリ秒）
  * @returns {void}
  */
-function showUndoToast(message, onUndo) {
+function showUndoToast(message, onUndo, durationMs = UNDO_TOAST_DURATION_MS) {
   toastContainerEl.querySelectorAll(".toast-undo").forEach(t => t.remove());
 
   const el = document.createElement("div");
   el.classList.add("toast", "toast-success", "toast-undo");
-  el.style.setProperty("--toast-out-delay", `${UNDO_TOAST_DURATION_MS - TOAST_FADE_MS}ms`);
+  el.style.setProperty("--toast-out-delay", `${durationMs - TOAST_FADE_MS}ms`);
   el.setAttribute("role", "status");
 
   const text = document.createElement("span");
@@ -881,7 +920,7 @@ function showUndoToast(message, onUndo) {
 
   el.append(text, undoBtn);
   toastContainerEl.appendChild(el);
-  setTimeout(() => el.remove(), UNDO_TOAST_DURATION_MS + TOAST_FADE_MS);
+  setTimeout(() => el.remove(), durationMs + TOAST_FADE_MS);
 }
 
 /**
