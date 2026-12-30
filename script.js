@@ -53,6 +53,9 @@ const UNDO_TOAST_DURATION_MS = 5000;
 /** 検索キーワードの区切り（半角・全角の空白） */
 const SEARCH_TERM_SEPARATOR = /[\s\u3000]+/;
 
+/** 検索で一致した文字を囲む <mark> に付けるクラス（style.css と合わせる） */
+const SEARCH_HIT_CLASS = "search-hit";
+
 /** 検索欄にフォーカスを移すショートカットキー（PC 向け。GitHub などと同じ「/」） */
 const SEARCH_SHORTCUT_KEY = "/";
 
@@ -1062,6 +1065,77 @@ function matchesSearch(taskItem, terms) {
 }
 
 /**
+ * 文字列の中で検索キーワードに一致する範囲を、元の文字列の位置で返す。
+ * 1文字ずつ normalizeForSearch をかけて「そろえた後の位置 → 元の位置」の対応表を作るので、
+ * 全角英字（「Ｗｏｒｄ」）や「㈱」のように長さが変わる文字でも元の文字列の正しい場所を指せる。
+ * @param {string} text
+ * @param {string[]} terms - getSearchTerms() の結果（そろえ済み）
+ * @returns {{start: number, end: number}[]} 重なりをまとめ、start の昇順に並べた範囲（end は含まない）
+ */
+function findSearchRanges(text, terms) {
+  if (terms.length === 0 || !text) return [];
+  const chars = Array.from(String(text)); // サロゲートペア（絵文字など）を1文字として扱う
+  let normalized = "";
+  /** そろえた後の各位置が、元の何文字目（chars の添字）から来たか */
+  const sourceIndex = [];
+  chars.forEach((ch, i) => {
+    const n = normalizeForSearch(ch);
+    normalized += n;
+    for (let k = 0; k < n.length; k++) sourceIndex.push(i);
+  });
+
+  const ranges = [];
+  for (const term of terms) {
+    let from = 0;
+    while (from <= normalized.length - term.length) {
+      const at = normalized.indexOf(term, from);
+      if (at === -1) break;
+      ranges.push({ start: sourceIndex[at], end: sourceIndex[at + term.length - 1] + 1 });
+      from = at + term.length;
+    }
+  }
+  ranges.sort((a, b) => a.start - b.start);
+
+  const merged = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && r.start <= last.end) last.end = Math.max(last.end, r.end);
+    else merged.push({ ...r });
+  }
+  // chars の添字を文字列（UTF-16）の位置に直す
+  const offsets = [0];
+  chars.forEach(ch => offsets.push(offsets[offsets.length - 1] + ch.length));
+  return merged.map(r => ({ start: offsets[r.start], end: offsets[r.end] }));
+}
+
+/**
+ * 要素に文字列を入れ、検索キーワードに一致する部分を <mark class="search-hit"> で囲む。
+ * innerHTML は使わず、テキストノードと mark 要素を組み立てる（課題名に < などがあっても安全）。
+ * @param {HTMLElement} el
+ * @param {string} text
+ * @param {string[]} terms - getSearchTerms() の結果。空なら普通に textContent を入れる
+ * @returns {void}
+ */
+function setTextWithSearchHighlight(el, text, terms) {
+  const ranges = findSearchRanges(text, terms);
+  if (ranges.length === 0) {
+    el.textContent = text;
+    return;
+  }
+  el.textContent = "";
+  let pos = 0;
+  for (const { start, end } of ranges) {
+    if (start > pos) el.append(text.slice(pos, start));
+    const mark = document.createElement("mark");
+    mark.className = SEARCH_HIT_CLASS;
+    mark.textContent = text.slice(start, end);
+    el.append(mark);
+    pos = end;
+  }
+  if (pos < text.length) el.append(text.slice(pos));
+}
+
+/**
  * 授業名セレクトの選択肢を最新の tasks から再構築する。
  * @returns {void}
  */
@@ -1199,11 +1273,12 @@ function buildTaskCard(taskItem, options = {}) {
 
   const subjectEl = document.createElement("p");
   subjectEl.classList.add("task-card-subject");
-  subjectEl.textContent = taskItem.subject;
+  const searchTerms = getSearchTerms();
+  setTextWithSearchHighlight(subjectEl, taskItem.subject, searchTerms);
 
   const taskEl = document.createElement("p");
   taskEl.classList.add("task-card-task");
-  taskEl.textContent = taskItem.task;
+  setTextWithSearchHighlight(taskEl, taskItem.task, searchTerms);
 
   const actions = document.createElement("div");
   actions.classList.add("card-actions");

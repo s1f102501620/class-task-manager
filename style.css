@@ -485,6 +485,14 @@ body {
   opacity: .85;
 }
 
+/* 検索で一致した文字（script.js の SEARCH_HIT_CLASS）。カードの背景色に関係なく読めるよう濃い文字色に固定 */
+.task-card mark.search-hit {
+  background: #fde047;
+  color: #111827;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
 /* アクションボタン行 */
 .card-actions {
   display: flex;
